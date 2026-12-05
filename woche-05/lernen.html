@@ -661,7 +661,7 @@ const OP=o=>`<span class="op">${o}</span>`;
 /* ---------- Zustand ---------- */
 const S0={name:'',points:0,done:{},awarded:{},solved:{},maxStep:{},stepIdx:{},hints:0,quiz:{},teacher:false,sim:{},timer:null,bossHints:{},sci:false,seen:{},
   stufe:null,help:{},ampel:{},notes:{},votes:{},shop:{},team:{},tp:{},kg:{},kette:{},plan:null,balken:null,
-  ik:{},fa:{},ikb:{},gruppe:null,ver:{},gp:{}};   // ik: Ich-kann-Ampel je Level (nur lokal) · fa: Fehleranalyse je Schritt · ver: Fehlversuche bis zur Lösung · gp: Ergebnis der Gegenprobe je Level · ikb: Handzeichen-Auswertung (Lehrkraft) · gruppe: 2 oder 3
+  ik:{},fa:{},ikb:{},gruppe:null,ver:{},gp:{},tr:{},trP:0,exit:null};   // ik: Ich-kann-Ampel je Level (nur lokal) · fa: Fehleranalyse je Schritt · ver: Fehlversuche bis zur Lösung · gp: Ergebnis der Gegenprobe je Level · ikb: Handzeichen-Auswertung (Lehrkraft) · gruppe: 2 oder 3 · tr: Trainingsraum je Verfahren · exit: Selbstkontrolle des Exit-Tickets
 let state;
 /* Freigabe für die ganze Klasse: CONFIG.freigabe={url:'../freigabe.json',etappe:N} (build_sim.py --freigabe ... --etappe N).
    Steht in der Datei {"frei_bis": M} mit M >= N, gilt der freie Modus (FREI): alle Stationen und Schritte offen, Freigabe- und
@@ -984,13 +984,29 @@ function rankName(i){if(!SACH)return RANKS[i];const k=CONFIG.kompetenz;return k&
 // Inhalte verwenden weiter die ursprünglichen Indizes: recap:[li,si] und levelOpen(n) werden umgerechnet (ORIG).
 let ORIG=[],HALTS=[],KLASSEN=[],PARTNER=[],KETTEN=[],LABOR=[],VERSUCHE=[];
 const haltCode=n=>String(1000+hashStr(CONFIG.key+'|halt|'+n)%9000);
+const exitCode=n=>String(1000+hashStr(CONFIG.key+'|exit|'+n)%9000);
+/* Exit-Ticket (EXIT={frage,minuten,aufgaben:[{text,loesung,kurz,ueben,training}]} in content.js, sonst nichts): eigene Etappe nach dem Abschlussquiz.
+   Bearbeitet wird es am Anfang der nächsten Übungsstunde: Code 1 öffnet die Aufgaben (ohne Hilfen, Antworten ins Heft),
+   Code 2 zeigt die Lösung. Danach tragen die Schüler ein, was richtig war. Das Ergebnis steht neben der Ich-kann-Ampel (Gegenprobe). */
+const hatExit=()=>typeof EXIT!=='undefined'&&!!EXIT&&!!(EXIT.aufgaben||[]).length;
+function warmHinten(){if(PRAK()||CONFIG.aufwaermen!=='hinten'||typeof AUFWAERMEN==='undefined'||!AUFWAERMEN||!AUFWAERMEN.length)return;const A=AUFWAERMEN;
+  LEVELS.push({title:'Wiederholung (freiwillig)',tag:'Wiederholung',sub:`${A.length} kurze Fragen aus den letzten Etappen`,badge:'🔁 Wiederholt',num:'🔁',icon:'🔁',short:'Wiederholung',roadH:'Zusatz',warm:true,opt:true,
+    steps:A.map((q,k)=>Object.assign({type:'mcq',title:`Wiederholung ${k+1}/${A.length}`+(q.woche!=null?(typeof q.woche==='number'?` · aus Etappe ${q.woche}`:` · ${q.woche}`):''),hints:[]},q))})}
+function exitAnhaengen(){if(!hatExit()||PRAK()||LEVELS.some(L=>L.exit))return;
+  LEVELS.push({title:'Exit-Ticket',tag:'Exit-Ticket',sub:'Am Anfang der nächsten Übungsstunde, ohne Hilfen',badge:'🎟️ Exit-Ticket',num:'🎟️',icon:'🎟️',short:'Exit-Ticket',roadH:'Üben',exit:true,
+    steps:[{type:'freigabe',code:exitCode(0),title:G('🎟️ ','')+'Exit-Ticket: Start in der Übungsstunde',
+        msg:`Das Exit-Ticket ${G('bearbeitest du','bearbeiten Sie')} am Anfang der nächsten Übungsstunde, ohne Hilfen. Es zeigt, was vom Lernen hängen geblieben ist. ${G('Leg dein Heft bereit.','Legen Sie Ihr Heft bereit.')} Die Lehrkraft nennt den <b>Freigabecode</b>.`},
+      {type:'exit',title:'Exit-Ticket: Antworten ins Heft'},
+      {type:'freigabe',code:exitCode(1),title:'Lösung freischalten',msg:`${G('Bist du','Sind Sie')} fertig? Wenn alle fertig sind, nennt die Lehrkraft den <b>Freigabecode</b> für die Lösung.`},
+      {type:'exitLsg',title:'Lösung: '+G('Was hattest du richtig?','Was hatten Sie richtig?')}]})}
+function exitAmpel(){const v=[];LEVELS.forEach(L=>{if(!ikOn(L))return;const R=state.ik[L._o]||{};(L.ichkann||[]).forEach((t,i)=>{const a=(R.n||{})[i]||(R.v||{})[i];if(a)v.push(a)})});return v}
 const kgCode=n=>String(1000+hashStr(CONFIG.key+'|klasse|'+n)%9000);
 const regelCode=()=>String(1000+hashStr(CONFIG.key+'|regeln')%9000);
 const laborCode=()=>String(1000+hashStr(CONFIG.key+'|labor')%9000);
 const versuchCode=n=>String(1000+hashStr(CONFIG.key+'|versuch|'+n)%9000);
 const praesCode=()=>String(1000+hashStr(CONFIG.key+'|praes')%9000);
 // Präsentation des Lernblatts am Ende: 15 min (ab 45 min Einheit), sonst kürzer. CONFIG.praes = {aufgaben:[…], gruppen:n} ist optional.
-const praesMin=()=>{const m=CONFIG.minuten||90;return m>=45?15:m>=30?10:5};
+const praesMin=()=>{const P=CONFIG.praes||{};if(P.minuten)return P.minuten;const m=CONFIG.minuten||90;return m>=45?15:m>=30?10:5};   // CONFIG.praes.minuten setzt die Dauer fest
 const zuhoerListe=()=>[G('Vergleiche mit deinem Lernblatt: ✓ bei gleichem Ergebnis, ? bei anderem oder Unklarem.','Vergleichen Sie mit Ihrem Lernblatt: ✓ bei gleichem Ergebnis, ? bei anderem oder Unklarem.'),
   G('Formuliert als Gruppe eine Rückfrage oder Ergänzung (eine Zeile auf dem Lernblatt).','Formulieren Sie als Gruppe eine Rückfrage oder Ergänzung (eine Zeile auf dem Lernblatt).')];
 function praesAufgaben(){const P=CONFIG.praes||{};if(P.aufgaben&&P.aufgaben.length)return P.aufgaben.map(plain);
@@ -1041,6 +1057,9 @@ function versuchMsg(n){const X=VERSUCHE[n],V=X.V;
   return `<div class="gzu"><h3>${G('📵 ','')}Geräte zur Seite</h3><p>${G('Legt Tablet und Handy jetzt zur Seite und arbeitet am echten Aufbau. Tragt jeden Messwert sofort auf Seite 1 des Lernblatts ein.','Legen Sie Tablet und Handy jetzt zur Seite und arbeiten Sie am echten Aufbau. Tragen Sie jeden Messwert sofort auf Seite 1 des Lernblatts ein.')}</p>
    ${V.auftrag?`<div class="task">${val(V.auftrag)}</div>`:''}<p>Zeit: ca. <b>${V.minuten||CONFIG.versuchMinuten||15} min</b>. ${G('Wenn eure Messtabelle vollständig ist, zeigt ihr sie der Lehrkraft. Sie nennt den <b>Freigabecode</b> für die Auswertung.','Wenn die Messtabelle vollständig ist, zeigen Sie sie der Lehrkraft. Sie nennt den <b>Freigabecode</b> für die Auswertung.')}</p></div>
    <details class="given"><summary>Meine Rollenkarte</summary><div class="gb">${vKarten(V)||'Noch keine Rolle gewählt.'}</div></details>`}
+/* Zufall für Trainingsraum-Generatoren: ZZ(a,b,ohne) ganze Zahl von a bis b (ohne die Werte in ohne), ZW(liste) ein Element */
+function ZZ(a,b,ohne){const o=ohne||[];let x,k=0;do{x=a+Math.floor(Math.random()*(b-a+1));k++}while(o.includes(x)&&k<50);return x}
+function ZW(l){return l[Math.floor(Math.random()*l.length)]}
 function prepLevels(){
   LEVELS.forEach((L,i)=>{L._o=i;L.steps.forEach(S=>{if(Array.isArray(S.recap)&&LEVELS[S.recap[0]])S._rc=[LEVELS[S.recap[0]],LEVELS[S.recap[0]].steps[S.recap[1]]]})});   // Schritt als Objekt: eingefügte Schritte verschieben die Indizes
   const out=[];HALTS=[];KLASSEN=[];PARTNER=[];KETTEN=[];LABOR=[];VERSUCHE=[];MG={};
@@ -1050,10 +1069,12 @@ function prepLevels(){
     steps:[{type:'info',title:'Gleich: Präsentation des Lernblatts',html:()=>praesHTML(),mount:c=>{if(state.teacher){const b=document.createElement('button');b.className='btn sec';b.style.cssText='width:100%;margin-top:8px';b.textContent='🎲 Auslosen (Beamer)';b.onclick=openLosen;c.appendChild(b)}}},
       {type:'freigabe',code:praesCode(),title:G('📵 Geräte zu','Geräte zu'),msg:`<div class="gzu"><h3>${G('📵 ','')}Geräte zu</h3><p>${G('Legt iPad, Handy und Laptop jetzt weg (Display nach unten oder Deckel zu). Nehmt Lernblatt und Stift.','Legen Sie iPad, Handy und Laptop jetzt weg (Display nach unten oder Deckel zu). Nehmen Sie Lernblatt und Stift.')}</p><p><b>Zuhör-Auftrag</b></p><ol>${zuhoerListe().map(t=>`<li>${t}</li>`).join('')}</ol><p>Wenn Präsentation und Rückfragen vorbei sind, nennt die Lehrkraft den <b>Freigabecode</b>.</p></div>`}]});
   // Spielregeln: kurze Übersicht vor dem Start, Freigabe mit Code, damit wirklich alle die Regeln kennen
-  {const L0=LEVELS[0]||{};out.push({title:'Spielregeln',tag:'Regeln',sub:G('Sterne, Hilfen, Haltepunkte, Klassenbalken','Punkte, Hilfen, Haltepunkte, Klassenbalken'),badge:'📜 Regeln gelesen',num:'📜',icon:'📜',hour:L0.hour,short:'Regeln',roadH:L0.roadH||'Start',regeln:true,
+  // CONFIG.regeln=false: ohne Spielregeln, die Klasse startet direkt mit dem Einstieg (wenn sie die Regeln aus früheren Etappen kennt)
+  if(CONFIG.regeln!==false){const L0=LEVELS[0]||{};out.push({title:'Spielregeln',tag:'Regeln',sub:G('Sterne, Hilfen, Haltepunkte, Klassenbalken','Punkte, Hilfen, Haltepunkte, Klassenbalken'),badge:'📜 Regeln gelesen',num:'📜',icon:'📜',hour:L0.hour,short:'Regeln',roadH:L0.roadH||'Start',regeln:true,
     steps:[{type:'info',title:'So läuft es: die Regeln in Kürze',html:()=>regelnHTML()}].concat(PRAK()?[]:[
       {type:'freigabe',code:regelCode(),title:'Weiter nach den Regeln',msg:'Lest die vier Regeln. Wenn alles klar ist, nennt eure Lehrkraft den <b>Freigabecode</b>.'}])})}
-  if(!PRAK()&&typeof AUFWAERMEN!=='undefined'&&AUFWAERMEN&&AUFWAERMEN.length){const A=AUFWAERMEN,L0=LEVELS[0];
+  // CONFIG.aufwaermen='hinten': das Aufwärmen steht nicht vor dem Einstieg, sondern als freiwillige Wiederholung nach dem Quiz (warmHinten)
+  if(!PRAK()&&CONFIG.aufwaermen!=='hinten'&&typeof AUFWAERMEN!=='undefined'&&AUFWAERMEN&&AUFWAERMEN.length){const A=AUFWAERMEN,L0=LEVELS[0];
     out.push({title:'Aufwärmen',tag:'Wiederholung',sub:`${A.length} kurze Fragen aus den letzten Wochen`,badge:'🔥 Aufgewärmt',num:'🔥',icon:'🔥',hour:L0.hour,short:'Aufwärmen',roadH:L0.roadH||'Start',warm:true,
       steps:A.map((q,k)=>Object.assign({type:'mcq',title:`Aufwärmen ${k+1}/${A.length}`+(q.woche!=null?(typeof q.woche==='number'?` · aus Woche ${q.woche}`:` · ${q.woche}`):''),hints:[]},q,
         k===0&&!q.text?{text:'Drei kurze Fragen aus den letzten Wochen zum Warmwerden. Du kannst das Aufwärmen auch auslassen und gleich mit dem Einstieg anfangen.'}:{}))})}
@@ -1389,8 +1410,8 @@ function fehlerGate(go){const ha=$('#hintArea');if(!faOk()||ctx.fa||!ha){go();re
 function faSumme(){const n={};Object.values(state.fa||{}).forEach(x=>{const id=FA_ALT[x]||x;n[id]=(n[id]||0)+1});return FEHLERTYPEN().filter(f=>n[f.id]).map(f=>({f,n:n[f.id]})).sort((a,b)=>b.n-a.n)}
 
 /* ---------- Rollen in der Zusammenarbeit: Leiste über jeder Aufgabe ---------- */
-const NOROLE=['messung','vrolle','info','ampel','naechster','freigabe','plenum','kette','plan','vote','rolle','kahoot','quizEnd'];
-const workLevel=L=>!(L.warm||L.regeln||L.praes||L.plenum||L.ki!=null||L.quiz||L.partner||L.versuch||L.sicherheit)&&LEVELS.indexOf(L)!==einIdx();   // L.klasse am Level ist die Angabe, die eingefügte Etappe hat ki
+const NOROLE=['exit','exitLsg','training','messung','vrolle','info','ampel','naechster','freigabe','plenum','kette','plan','vote','rolle','kahoot','quizEnd'];
+const workLevel=L=>!(L.exit||L.opt||L.training||L.warm||L.regeln||L.praes||L.plenum||L.ki!=null||L.quiz||L.partner||L.versuch||L.sicherheit)&&LEVELS.indexOf(L)!==einIdx();   // L.klasse am Level ist die Angabe, die eingefügte Etappe hat ki
 // Rotationszähler: wie viele Arbeits-Etappen (Level, Gegner, Finale) vor dieser liegen
 function rolRot(li){return LEVELS.slice(0,li).filter(workLevel).length}
 function rolBelegung(li,si){const L=LEVELS[li],k=L.steps.slice(0,si).filter(x=>!NOROLE.includes(x.type)).length,r=rolRot(li);
@@ -1467,7 +1488,7 @@ function finishLevel(){
     if(L.partner){const T=state.team[L._o]||{},tb=teamBonus(i);if(T.solo)lines.push('Allein gelöst (Solo-Freigabe): kein Teambonus');else{b+=tb;lines.push(`Teambonus${tb<15?' (nach Fehlversuchen)':''}: <b>+${tb} ⭐</b>`)}}
     state.points+=b;updPts()}
   state.stepIdx[i]=0;save();confetti();
-  const r1=rankIdx(),ub=uebenFor(L);let last=i===LEVELS.length-1,nxI=i+1,toHome=false;
+  const r1=rankIdx(),ub=uebenFor(L);let last=i===LEVELS.length-1||(!L.exit&&!L.opt&&LEVELS.slice(i+1).every(X=>X.exit||X.opt)),nxI=i+1,toHome=false;
   if(FREE()){const O=homeOrder(),c=O.slice(O.indexOf(i)+1).concat(O).find(j=>j!==i&&!state.done[j]&&isOpen(j));
     if(c!=null){nxI=c;last=false}else if(LEVELS.every((l,j)=>state.done[j]))last=true;else{last=false;toHome=true}}
   const nx=LEVELS[nxI];
@@ -1733,7 +1754,7 @@ function balkenState(){if(!state.balken||!Array.isArray(state.balken.e))state.ba
 // Erreichbare Sterne einer Etappe beim ersten Versuch, so wie solved() und finishLevel() sie vergeben (ohne Bonus, Knobel, Zwilling und Quiz):
 // Aufgabe 10, beim Gegner 15, Notiz am Haltepunkt und „Mein nächster Schritt“ 5, Abstimmung vorher 5 und nachher 10,
 // Etappe 20 (Aufwärmen und Haltepunkt 10), Sieg über einen Gegner +30, Teambonus +15. Die eingefügte Klassen-Gegner-Etappe zählt mit.
-function etappeMax(L){if(L.regeln||L.praes||L.quiz)return 0;
+function etappeMax(L){if(L.regeln||L.praes||L.quiz||L.exit||L.opt||L.training)return 0;
   const a=L.steps.reduce((s,S)=>{if(S.bonus||S.knobel||['info','freigabe','rolle','ampel'].includes(S.type))return s;
     if(S.type==='plenum'||S.type==='naechster')return s+5;if(S.type==='vote')return s+(S.phase==='nach'?10:5);return s+(L.boss?15:10)},0);
   return a+(L.warm||L.plenum?10:20)+(L.boss?30:0)+(L.partner?15:0)}
@@ -1858,6 +1879,9 @@ function solText(S){
      case 'akte':return t+(S.q?plain(S.q)+' → '+A(plain(S.o.find(o=>o.ok).t)):'Experiment-Akte (lesen)');
      case 'plenum':{const H=HALTS[S.hi].H;return t+'Offene Frage: '+plain(H.frage)+' · Impulse: '+A((H.impulse||[]).map(plain).join(' / '))}
      case 'freigabe':return t+'Freigabecode '+A(S.code||HALTS[S.hi].code);
+     case 'exit':return t+'<ol>'+EXIT.aufgaben.map(x=>`<li>${plain(val(x.text))} → ${A(plain(val(x.loesung)))}</li>`).join('')+'</ol>';
+     case 'exitLsg':return t+'Selbstkontrolle (richtig, teilweise, falsch), individuell';
+     case 'training':return t+'Trainingsraum mit Zufallsaufgaben: '+A((S.verfahren||[]).map(v=>v.name).join(' · '));
      case 'kette':return t+'Plan: '+A(S.schritte.map((x,k)=>(k+1)+'. '+plain(x.t)+(x.fach?' ('+plain(x.fach)+')':'')).join(' → ')+' → '+plain(S.ziel));
      case 'plan':return t+'individuelle Reihenfolge; Voraussetzungen: '+A((CONFIG.modules||[]).map(m=>m.name+((m.needs||[]).length?' nach '+m.needs.map(n=>modInfo(n).name).join(', '):' frei')).join(' · '));
      case 'rolle':return t+'Gruppengröße, Rolle (A, B, zu dritt auch C) und Teamnummer wählen; Solo-Freigabe mit dem Lehrkraft-Code';
@@ -2095,6 +2119,52 @@ const W={
     state.plan=order.slice();save();fb.className='fb ok';fb.innerHTML=`✅ Dein Plan steht: ${order.map((id,k)=>`${k+1}. ${modInfo(id).name}`).join(' → ')}${S.okfb?'<br>'+S.okfb:''}`;b.disabled=true;api.solved()};
   draw();api.setAuto(()=>{order=planAuto();draw();b.click()});
  },
+ // Exit-Ticket: Aufgaben ohne Hilfen und ohne Rückmeldung, Antworten ins Heft
+ exit:(c,S,api)=>{const A=EXIT.aufgaben;
+  c.insertAdjacentHTML('beforeend',`<div class="merke"><b>${G('✏️ ','')}So geht's:</b> ${G('Schreib','Schreiben Sie')} die Antworten ins Heft, mit Rechnung oder einem Satz, wie in der Klausur. ${G('Leg','Legen Sie')} Hilfen, Rechner und Lernblatt weg. ${G('Du hast','Sie haben')} etwa ${EXIT.minuten||7} Minuten.</div>
+   <ol class="exitl">${A.map(x=>`<li><p class="auftrag">${val(x.text)}</p></li>`).join('')}</ol>`);
+  solved(true);ctx.auto=()=>{}},
+ // Lösung des Exit-Tickets: je Aufgabe richtig, teilweise oder falsch, danach Hinweise fürs Üben und Gegenprobe zur Ampel
+ exitLsg:(c,S,api)=>{const A=EXIT.aufgaben,E=state.exit||{w:{}},W3={r:'✅ richtig',t:'🟡 teilweise',f:'❌ falsch'};
+  c.insertAdjacentHTML('beforeend',`<p>${G('Vergleiche','Vergleichen Sie')} jede Antwort im Heft mit der Lösung. ${G('Sei','Seien Sie')} ehrlich: Das Ergebnis ${G('siehst nur du','sehen nur Sie')}.</p>
+   <ol class="exitl">${A.map((x,i)=>`<li><p class="auftrag">${val(x.text)}</p><div class="hintbox"><b>Lösung:</b> ${val(x.loesung)}</div><div class="dbtns" data-i="${i}">${Object.keys(W3).map(k=>`<button data-w="${k}" class="${E.w[i]===k?'ok':''}">${W3[k]}</button>`).join('')}</div></li>`).join('')}</ol><div class="fb" id="exitFb"></div>`);
+  const fb=$('#exitFb',c);
+  const fertig=()=>{if(A.some((x,i)=>!E.w[i]))return;state.exit=E;save();
+    const r=A.filter((x,i)=>E.w[i]==='r').length,amp=exitAmpel(),g=amp.length?amp.filter(a=>a==='g').length/amp.length:0,quote=r/A.length;
+    const offen=A.filter((x,i)=>E.w[i]!=='r');
+    const tipp=offen.map(x=>`<li>${x.kurz?val(x.kurz)+': ':''}${[x.ueben?'Üben ('+x.ueben+')':'',x.training?'Trainingsraum „'+x.training+'“':''].filter(Boolean).join(' oder ')||'Lösung genau lesen und die Aufgabe noch einmal rechnen'}</li>`).join('');
+    fb.className='fb ok';fb.innerHTML=`<b>${r} von ${A.length} richtig.</b> ${G('Zeig','Zeigen Sie')} das gleich per Handzeichen.`+
+      (offen.length?`<div class="newterms ueb"><b>📝 Damit ${G('übst du','üben Sie')} jetzt zuerst:</b><ul style="margin:4px 0 0">${tipp}</ul></div>`:`<div class="newterms ueb"><b>💪 Alles richtig.</b> Im Üben ${G('kannst du','können Sie')} gleich AFB III, Bonus oder den Trainingsraum wählen.</div>`)+
+      (amp.length?(g>=.5&&quote<.67?`<p class="abgl warn">${G('⚠️ ','')}<b>Gegenprobe:</b> ${G('Deine','Ihre')} Ich-kann-Ampel war überwiegend grün, im Exit-Ticket ${G('hattest du','hatten Sie')} weniger als zwei Drittel richtig. Das ist nach ein paar Tagen normal. Genau dafür ist das Üben da.</p>`
+        :g<.5&&quote>=.67?`<p class="abgl gut">${G('💡 ','')}<b>Gegenprobe:</b> Das Exit-Ticket lief besser als ${G('deine','Ihre')} Ampel. ${G('Du kannst','Sie können')} mehr, als ${G('du denkst','Sie denken')}.</p>`
+        :`<p class="abgl gut"><b>Gegenprobe:</b> Ampel und Exit-Ticket passen zusammen.</p>`):'');
+    if(!ctx.solved)solved(false,5*r)};
+  $$('.dbtns',c).forEach(d=>d.addEventListener('click',e=>{const b=e.target.closest('[data-w]');if(!b)return;const i=+d.dataset.i;E.w[i]=b.dataset.w;
+    $$('[data-w]',d).forEach(x=>x.classList.toggle('ok',x===b));fertig()}));
+  if(A.every((x,i)=>E.w[i]))fertig();
+  ctx.auto=()=>{A.forEach((x,i)=>{const b=$(`.dbtns[data-i="${i}"] [data-w="r"]`,c);b&&b.click()})}},
+ // Trainingsraum: Zufallsaufgaben je Verfahren (verfahren:[{id,name,gen}], gen() liefert einen Schritt vom Typ calc, mcq, decide oder cloze).
+ // Freiwillig: Weiter ist sofort frei. „Verfahren sitzt“ nach ziel (Standard 3) Aufgaben in Folge beim ersten Versuch ohne „Lösung zeigen“.
+ training:(c,S,api)=>{const V=S.verfahren||[],ZIEL=S.ziel||3;if(!state.tr)state.tr={};const T=state.tr,st=id=>T[id]||(T[id]={n:0,ok:0,serie:0,sitzt:0});
+  $('#bNext').disabled=false;state.solved[ctx.key]=1;state.maxStep[cur.li]=Math.max(state.maxStep[cur.li]||0,cur.si+1);save();
+  let wahl=null;const kopf=document.createElement('div'),feld=document.createElement('div');c.appendChild(kopf);c.appendChild(feld);
+  const zeigKopf=()=>{const n=V.reduce((a,v)=>a+st(v.id).n,0);
+    kopf.innerHTML=`<div class="merke"><b>${G('🏋️ ','')}Trainingsraum:</b> Aufgaben mit immer neuen Zahlen. Wenn ${G('du','Sie')} ${ZIEL} Aufgaben eines Verfahrens nacheinander beim ersten Versuch ${G('löst','lösen')}, sitzt das Verfahren. Das ist freiwillig. ${G('Du kannst','Sie können')} jederzeit auf „Weiter“ tippen.<br><b>Aufgaben gerechnet: ${n}</b></div>
+     <div class="wahlb trw"><button class="chip ${wahl==null?'sel':''}" data-v="">🔀 Gemischt</button>${V.map(v=>{const s=st(v.id);return `<button class="chip ${wahl===v.id?'sel':''}" data-v="${v.id}">${s.sitzt?'✅ ':''}${v.name} <small>${s.sitzt?'sitzt':s.serie+'/'+ZIEL}</small></button>`}).join('')}</div>`;
+    $$('[data-v]',kopf).forEach(b=>b.onclick=()=>{wahl=b.dataset.v||null;neu()})};
+  const neu=()=>{let pool=wahl?V.filter(v=>v.id===wahl):V.filter(v=>!st(v.id).sitzt);if(!pool.length)pool=V;const v=ZW(pool),s=st(v.id),X=v.gen();
+    let fehl=0,zeig=false,fertig=false,rev=null;feld.innerHTML='';zeigKopf();
+    const card=document.createElement('div');card.className='card twin';card.innerHTML=`<div class="kicker">${G('🏋️ ','')}${v.name}</div>${X.title?`<h3>${X.title}</h3>`:''}${X.text?`<p class="auftrag">${val(X.text)}</p>`:''}${X.pre?X.pre():''}`;feld.appendChild(card);
+    const nb=()=>{const b=addCheckBtn(card,'Nächste Aufgabe ▶','sec');b.onclick=neu};
+    const a2={card,solved:()=>{if(fertig)return;fertig=true;s.n++;
+        if(!zeig&&!fehl){s.ok++;s.serie++;if((state.trP||0)<30){state.trP=(state.trP||0)+2;state.points+=2;updPts();floatPts('+2')}}else s.serie=0;
+        if(s.serie>=ZIEL&&!s.sitzt){s.sitzt=1;toast(`${G('✅ ','')}<b>${v.name}</b>: Verfahren sitzt!`)}
+        save();zeigKopf();const r=$('.trrev',card);if(r)r.remove();nb()},
+      wrong:()=>{fehl++;if(fehl>=2&&rev&&!$('.trrev',card)){const b=addCheckBtn(card,'👁 Lösung zeigen (zählt nicht für die Serie)','sec trrev');b.onclick=()=>{zeig=true;b.remove();rev()}}},
+      setAuto:f=>{rev=f}};
+    const a0=ctx.auto;W[X.type](card,X,a2);if(!rev&&ctx.auto!==a0)rev=ctx.auto;
+    ctx.auto=()=>{if(!fertig&&rev)rev()}};
+  neu()},
  freigabe:(c,S,api)=>{const B={code:S.code||HALTS[S.hi].code},halt=S.hi!=null&&S.kn==null&&S.kg==null&&!S.code?S.hi:null;
   c.insertAdjacentHTML('beforeend',`<p>${val(S.msg)||'Wartet, bis ihr die Frage im Plenum besprochen habt. Danach nennt eure Lehrkraft den <b>Freigabecode</b>.'}</p>${state.teacher?`<p class="tip">Lehrkraft-Modus: Der Code ist <b>${B.code}</b>.</p>`:''}`);
   const row=document.createElement('div');row.className='crow';row.innerHTML='<span>Freigabecode:</span><input inputmode="numeric" maxlength="4" autocomplete="off" aria-label="Freigabecode">';c.appendChild(row);
@@ -2359,7 +2429,7 @@ function buildQuizLevel(){
    .concat([{type:'quizEnd'}]);
 }
 function start(){
-  if(typeof QUIZ==='undefined')window.QUIZ=[];state=load();if(CONFIG.codeHash)state.teacher=lkAngemeldet();freigabeLaden();SACH=CONFIG.stil==='sachlich';document.title=CONFIG.title;prepLevels();if(!PRAK())buildQuizLevel();calcInit();setBodyCls();sachInit();
+  if(typeof QUIZ==='undefined')window.QUIZ=[];state=load();if(CONFIG.codeHash)state.teacher=lkAngemeldet();freigabeLaden();SACH=CONFIG.stil==='sachlich';document.title=CONFIG.title;prepLevels();if(!PRAK())buildQuizLevel();warmHinten();exitAnhaengen();calcInit();setBodyCls();sachInit();
   $('#bNext').onclick=()=>{const L=LEVELS[cur.li];if(cur.si<L.steps.length-1){cur.si++;renderStep();return}
     if(bossFree(cur.li)&&!state.teacher&&!FREI){const td=bossTodo(cur.li);if(td.length){toast(`Noch offen: ${td.map(i=>plain(L.steps[i].title||'Aufgabe')).join(', ')}`);goStep(td[0]);return}}
     finishLevel()};
@@ -2382,12 +2452,14 @@ const CONFIG={
   certTitle:'Konstruktions-Ausweis', certSub:'Ansichten deuten und ein CAD-Modell planen · Werkstattkarte WK-05', certButton:'Meinen Konstruktions-Ausweis zeigen',
   nextTime:'In der nächsten Etappe berechnest du das Volumen eines Sockels mit Durchbruch. 🧱',
   minuten:45,
-  kuerzung:[{stufe:4,was:'Level 1: Auswahl „Was zeigt die Stirnansicht nicht?“ als Bonus, ihr Inhalt (fehlende Länge, dünne Scheibe) steht als dritte Lücke im Pflicht-Lückentext'}],
+  regeln:false, aufwaermen:'hinten', praes:{minuten:5,aufgaben:['die Werkstattkarte mit dem Kontrollschritt']},   // schneller Start: direkt mit dem Einstieg, Kontextteil kurz
+  kuerzung:[{stufe:4,was:'Level 1: Auswahl „Was zeigt die Stirnansicht nicht?“ als Bonus, ihr Inhalt (fehlende Länge, dünne Scheibe) steht als dritte Lücke im Pflicht-Lückentext'},
+            {stufe:3,was:'Quiz auf 3 Fragen, davon 2 Transferfragen (unter der Tabelle mit 6 Fragen). Das Exit-Ticket fragt den Kern am Anfang des Übens ab: Obergrenze, Nut nach einer Änderung, Ansichten deuten.'}],
   key:'sim-cadplan-11np-v2', code:'WK05NP',
   board:{wer:'Die Konstruktion (eure Klasse): Wir planen Modelle am Computer, bevor die Fertigung loslegt.',
          ziel:'Eine Werkstattkarte für das Modell des Achsbolzens, das auch nach einer Änderung des Durchmessers noch stimmt.',
          wie:'Alle Zeichnungen genau ansehen → Bauschritte und Maße festlegen → Höchstes Gewicht nachrechnen → Werkstattkarte schreiben.'},
-  karte:{vorlage:'werkhalle',symbole:{0:'💬',1:'👁️',2:'🖥️',3:'🤝',4:'⚖️',5:'🎯'}},
+  karte:{vorlage:'werkhalle',symbole:{0:'💬',1:'👁️',2:'🖥️',3:'🤝',4:'⚖️',5:'🏋️',6:'🎯'}},
   ziele:[{t:'erklären, warum ein einzelnes Bild eines Teils oft nicht reicht, und flache Stellen und Rillen in den Zeichnungen wiederfinden.',level:[1]},
          {t:'Bauschritte, Maße und Regeln für ein Computermodell planen und sagen, was nach einer Änderung passiert.',level:[2,4]},
          {t:'ausrechnen, wie schwer ein Teil höchstens werden kann, und damit fremde Rechnungen und Probeteile prüfen.',level:[2,3,4]}],
@@ -2408,8 +2480,8 @@ const RW_KI={d:50,l:60};                    // Lagerbolzen aus Aluminium, Frage 
 
 const GL={
   stirnansicht:['Stirnansicht','Der Blick genau auf das Ende eines runden Teils. Du schaust dabei in Richtung der Achse.','Du schaust von vorn auf das Ende eines Bleistifts.',{art:'die',pl:'die Stirnansichten'}],
-  abflachung:['Abflachung','Eine ebene Fläche an einem runden Teil. Dort wurde der Rand gerade abgefräst.','Die flachen Seiten an einem Bleistift.',{art:'die',pl:'die Abflachungen'}],
-  sehne:['Sehne','Eine gerade Linie, die zwei Punkte auf einem Kreis verbindet. So sieht eine Abflachung von vorn aus.','Die gerade Kante an einer Pizza, von der ein Streifen abgeschnitten wurde.',{art:'die',pl:'die Sehnen'}],
+  abflachung:['Abflachung','Eine ebene Fläche an einem runden Teil. Dort fehlt ein gerades Stück vom Rand.','Die flachen Seiten an einem Bleistift.',{art:'die',pl:'die Abflachungen'}],
+  sehne:['Sehne','Eine gerade Linie, die zwei Punkte auf einem Kreis verbindet. So sieht eine Abflachung von vorn aus.','Die gerade Kante, wenn man von einer Pizza einen Streifen abschneidet.',{art:'die',pl:'die Sehnen'}],
   nut:['Nut','Eine längliche Vertiefung im Teil. Sie hat eine Lage, eine Breite und eine Tiefe.','Die Rille in einem Holzbrett, in die ein anderes Brett greift.',{art:'die',pl:'die Nuten'}],
   cad:['CAD','Rechnergestütztes Konstruieren. Du baust das Teil als Modell am Computer und leitest daraus die Zeichnung ab.',null,{art:'das',pl:''}],
   feature:['Feature','Ein einzelner Bauschritt im Modell, zum Beispiel ein Zylinder oder eine Nut.','Ein Schritt in einem Kochrezept.',{art:'das',pl:'die Features'}],
@@ -2508,6 +2580,76 @@ const AUFWAERMEN=[
    {t:'gar nicht',fb:'Verdeckte Kanten zeichnest du ein, damit niemand die Form falsch deutet.'}]}
 ];
 
+/* ---------- Trainingsraum: Zufallsaufgaben je Verfahren (Generatoren, geprüft in test_sim.js) ---------- */
+const TR_R=(x,n)=>Math.round(x*Math.pow(10,n))/Math.pow(10,n);
+// Fallen nur behalten, wenn sie sich deutlich vom Ergebnis unterscheiden
+const TR_F=(ans,tol,L)=>L.filter(t=>Number.isFinite(t[0])&&Math.abs(t[0]-ans)>Math.max(tol*3,.05));
+const TR_Z=x=>x%1?fmt(x,1):String(x);
+const TR_WS=[['Aluminium',2.70],['Stahl',7.85],['Messing',8.50]];
+const TR_TEIL=['Achsbolzen','Lagerbolzen','Kupplungsbolzen','Führungsbolzen'];
+const TR_VERFAHREN=[
+ {id:'obergrenze',name:'Obergrenze der Masse',gen:()=>{
+   const t=ZW(TR_TEIL),[w,rho]=ZW(TR_WS),d=ZW([12,16,20,24,30,36,40,50]),l=ZZ(3,10,[d/10])*10,r=d/2,Vx=Math.PI*r*r*l/1000,
+     V=TR_R(Vx,2),m=TR_R(rho*Vx,1);
+   return {type:'calc',text:`Ein ${t} aus ${w} (ρ = ${fmt(rho,2)} g/cm³) entsteht aus einem Zylinder mit Ø${d} mm und ${l} mm Länge. ${OP('Berechne')} zuerst den Radius. ${OP('Berechne')} dann das Volumen V₀ = π · r² · l des Vollzylinders in cm³. Runde auf zwei Nachkommastellen. ${OP('Berechne')} zuletzt die ${T('obergrenze')} der Masse mit m₀ = ρ · V₀. Runde auf eine Nachkommastelle.`,rows:[
+     {pre:'r =',ans:r,tol:.05,u:'mm',traps:TR_F(r,.05,[[d,'Das ist der Durchmesser. Der Radius ist die Hälfte.'],[l,'Das ist die Länge. Gesucht ist der Radius.']])},
+     {pre:'V₀ =',ans:V,tol:.01,u:'cm³',traps:TR_F(V,.01,[[TR_R(4*Vx,2),'Hier steckt der Durchmesser statt des Radius in der Formel. Das Volumen wird viermal zu groß.'],[TR_R(Vx*1000,0),'Das ist das Volumen in mm³. Teile durch 1000 für cm³.'],[TR_R(Math.PI*r*r,2),'Hier fehlt die Länge. π · r² ist nur die Kreisfläche in mm².'],[TR_R(2*Math.PI*r*l/1000,2),'Das ist 2 · π · r · l, also die Mantelfläche. Das Volumen ist π · r² · l.']])},
+     {pre:'m₀ =',ans:m,tol:.1,u:'g',traps:TR_F(m,.1,[[TR_R(4*rho*Vx,1),'Mit dem Durchmesser statt des Radius gerechnet.'],[TR_R(Vx/rho,1),'Das ist Volumen geteilt durch Dichte. Die Masse ist Dichte mal Volumen.'],[TR_R(rho*Vx*1000,0),'Du hast mit mm³ gerechnet. Die Dichte steht in g/cm³, also das Volumen in cm³ einsetzen.']])}]}}},
+ {id:'probeteil',name:'Probeteil prüfen',gen:()=>{
+   const t=ZW(TR_TEIL),[w,rho]=ZW(TR_WS),d=ZW([16,20,24,30,36,40]),l=ZZ(3,8)*10,Vx=Math.PI*(d/2)*(d/2)*l/1000,X=TR_R(rho*Vx,1),
+     f=ZW([.82,.86,.9,.93,1.05,1.08,1.12,1.16]),P=TR_R(X*f,1),dar=f>1,X4=TR_R(4*rho*Vx,1),Xv=TR_R(Vx/rho,1),g=v=>fmt(v,1)+' g';
+   const O=dar?[
+     {t:`Es ist nicht der ${t}. Die Obergrenze ist etwa ${g(X)}, das Probeteil liegt darüber.`,ok:1,fb:'Richtig. Nut und Abflachungen nehmen nur Material weg. Ein schwereres Teil kann nicht aus diesem Zylinder entstehen.'},
+     {t:`Es kann der ${t} sein. Die Obergrenze ist etwa ${g(X4)}, das Probeteil liegt darunter.`,fb:'Diese Obergrenze ist mit dem Durchmesser statt des Radius gerechnet. Sie ist viermal zu groß.'},
+     {t:`Es kann der ${t} sein. Es liegt nur wenig über ${g(X)}, die Waage misst etwas ungenau.`,fb:`Das Probeteil liegt ${g(TR_R(P-X,1))} über der Obergrenze. Aus dem vollen Zylinder kann kein schwereres Teil entstehen.`},
+     {t:`Es ist nicht der ${t}. Die Obergrenze ist etwa ${g(Xv)}, das Probeteil liegt darüber.`,fb:'Der Schluss stimmt, die Zahl nicht. Das ist Volumen geteilt durch Dichte. Die Masse ist Dichte mal Volumen.'}]:[
+     {t:`Es kann der ${t} sein. Die Obergrenze ist etwa ${g(X)}, das Probeteil liegt darunter.`,ok:1,fb:'Richtig. Das fertige Teil muss leichter sein als der volle Zylinder, und das ist es.'},
+     {t:`Es kann der ${t} sein. Die Obergrenze ist etwa ${g(X4)}, das Probeteil liegt darunter.`,fb:'Der Schluss stimmt, die Zahl nicht. Diese Obergrenze ist mit dem Durchmesser statt des Radius gerechnet.'},
+     {t:`Es ist nicht der ${t}. Das fertige Teil muss genau ${g(X)} wiegen.`,fb:'Nut und Abflachungen nehmen Material weg. Deshalb ist das fertige Teil leichter als der volle Zylinder.'},
+     {t:`Es ist nicht der ${t}. Die Obergrenze ist etwa ${g(Xv)}, das Probeteil liegt darüber.`,fb:'Das ist Volumen geteilt durch Dichte. Die Masse ist Dichte mal Volumen.'}];
+   return {type:'mcq',q:`Ein ${t} aus ${w} (ρ = ${fmt(rho,2)} g/cm³) entsteht aus einem Zylinder mit Ø${d} mm und ${l} mm Länge. Ein Probeteil aus der Fertigung wiegt ${g(P)}. ${OP('Berechne')} die Obergrenze der Masse. ${OP('Entscheide')} dann, ob das Probeteil der ${t} sein kann.`,o:O}}},
+ {id:'nut',name:'Nut nach einer Änderung',gen:()=>{
+   const d0=ZW([30,36,40,44,50,60]),a=d0/2,dn=d0+ZW([-10,-8,-6,-4,4,6,8,10,12].filter(x=>Math.abs(x)!==(d0+x)/2)),ach=dn/2,ab=Math.abs(ach-a);
+   return {type:'calc',text:`Im Modell ist die Nutmitte als fester Wert eingetragen: ${a} mm vom linken Rand des Grundkreises. Bei Ø${d0} mm sitzt sie genau über der Achse. Jetzt ändert sich der ${T('parameter')} d auf ${dn} mm. ${OP('Bestimme')} zuerst den Abstand der Achse vom linken Rand. ${OP('Bestimme')} dann den Abstand der Nutmitte von der Achse.`,rows:[
+     {pre:'Abstand der Achse vom linken Rand:',ans:ach,tol:.05,u:'mm',traps:TR_F(ach,.05,[[dn,'Das ist der neue Durchmesser. Die Achse liegt in der Mitte, also bei der Hälfte.'],[a,`Das war die Lage bei Ø${d0} mm. Die Mitte wandert mit dem Durchmesser.`]])},
+     {pre:'Abstand der Nutmitte von der Achse:',ans:ab,tol:.05,u:'mm',traps:TR_F(ab,.05,[[Math.abs(dn-d0),'Das ist die ganze Änderung des Durchmessers. Die Achse wandert nur um die Hälfte davon.'],[a,'Das ist der feste Abstand vom Rand. Gefragt ist der Abstand zur Achse.'],[ach,'Das ist die Lage der Achse. Bilde noch den Unterschied zur Lage der Nutmitte.']])}]}}},
+ {id:'zuordnen',name:'Ansichten und Angaben zuordnen',gen:()=>{
+   const art=ZZ(0,5),R=(q,ok,fbOk,L)=>({type:'mcq',q,o:[{t:ok,ok:1,fb:'Richtig. '+fbOk}].concat(L.map(x=>({t:x[0],fb:x[1]})))});
+   if(art===0){const n=ZW([2,3,4,6]);return R(`Eine ${T('stirnansicht')} zeigt einen Kreis mit ${n} geraden Linien, die zwei Punkte des Kreises verbinden. ${OP('Entscheide')}, wofür die geraden Linien stehen.`,`für ${n} ebene Flächen, also Abflachungen`,'Eine Abflachung erscheint von vorn als Sehne.',
+     [[`für ${n} Nuten am Rand des Kreises`,'Eine Nut wäre eine Kerbe im Umriss. Hier ist der Rand gerade abgeschnitten.'],[`für ${n} verdeckte Kanten hinter dem Material`,'Verdeckte Kanten sind Strichlinien. Diese Linien sind durchgezogen.'],[`für ${n} Mittellinien durch den Mittelpunkt`,'Mittellinien sind Strichpunktlinien und gehen durch die Mitte.']])}
+   if(art===1)return R(`An einem Bolzen gibt es am linken Ende Abflachungen. ${OP('Entscheide')}, in welcher Ansicht du abliest, wie lang die Abflachungen sind.`,'in der Seitenansicht','Nur die Seitenansicht zeigt Längen entlang der Achse.',
+     [['in der Stirnansicht','Von vorn schaust du in Richtung der Achse. Eine Länge in Blickrichtung siehst du dort nicht.'],['in beiden Ansichten gleich gut','Die Stirnansicht zeigt keine Länge entlang der Achse.'],['in keiner Ansicht, man braucht dafür die Masse','Die Seitenansicht zeigt, wo die geraden Linien enden.']]);
+   if(art===2)return R(`Ein Bolzen hat oben eine ${T('nut')}. ${OP('Entscheide')}, wie die Nut in der ${T('stirnansicht')} erscheint.`,'als Strichlinie, weil sie verdeckt ist','Von vorn ist die Nut verdeckt.',
+     [['als Volllinie, weil sie eine Kante ist','Volllinien gelten für sichtbare Kanten. Von vorn liegt die Nut hinter dem Material.'],['als Sehne, wie eine Abflachung','Eine Sehne zeigt eine ebene Fläche am Rand, keine Vertiefung.'],['gar nicht, weil man sie von vorn nicht sieht','Verdeckte Kanten zeichnest du als Strichlinie ein.']]);
+   if(art===3){const n=ZW([2,4]);return R(`Eine ${T('stirnansicht')} zeigt einen Kreis mit ${n} ${T('sehne','Sehnen')}. ${OP('Entscheide')}, welche Aussage stimmt.`,'Auch eine dünne Scheibe hätte diese Ansicht.','Die Länge in Blickrichtung fehlt. Erst die Seitenansicht macht die Form eindeutig.',
+     [['Es muss ein langer Bolzen sein.','Die Länge in Blickrichtung siehst du von vorn nicht.'],['Die Abflachungen gehen über die ganze Länge.','Wie lang die Abflachungen sind, zeigt nur die Seitenansicht.'],['Das Teil ist ein Würfel mit spitzen Ecken.','Der Kreis rundet die Ecken ab. Ein Würfel hätte spitze Ecken.']])}
+   if(art===4){const d=ZW([30,36,40,48]),A=[[`d = ${d} mm`,0],['Die Nutmitte bleibt auf der senkrechten Mittellinie über der Achse',1],['Alle Abflachungen bleiben gleich tief',1],['Zylinder skizzieren und auf die Länge ausziehen',2],['Nut als Rechteck oben ausschneiden',2],[`Länge l = ${ZW([50,60,80])} mm`,0]],[x,k]=ZW(A),
+     N=[['ein Parameter, also ein veränderbares Maß','Ein Parameter ist ein Maß wie der Durchmesser.'],['eine Bedingung, also eine feste Regel','Eine Bedingung legt eine Lage oder Gleichheit fest, kein Maß.'],['ein Feature, also ein Bauschritt','Ein Feature ist ein Schritt wie „Nut anlegen“.'],['eine Ansicht, also eine abgeleitete Zeichnung','Ansichten entstehen zum Schluss aus dem Modell.']];
+     return {type:'mcq',q:`Im CAD-Plan steht: „${x}“. ${OP('Entscheide')}, was diese Angabe ist.`,o:N.map((o,i)=>i===k?{t:o[0],ok:1,fb:'Richtig. '+o[1]}:{t:o[0],fb:i===3?o[1]:N[k][1]})}}
+   const n=ZW([3,4,5,6,8]),w=360/n;
+   return R(`Ein Bolzen bekommt ${n} gleiche Abflachungen als ${T('muster')} um die Achse. ${OP('Entscheide')}, welcher Winkel zwischen zwei benachbarten Abflachungen liegt.`,TR_Z(w)+'°',`360° : ${n} = ${TR_Z(w)}°.`,
+     [[TR_Z(2*w)+'°','Das ist doppelt so viel. Teile den vollen Kreis durch die Anzahl.'],[TR_Z(w/2)+'°','Du hast 180° geteilt. Der volle Kreis hat 360°.'],['360°','Das ist der volle Kreis. Er wird auf alle Abflachungen verteilt.']])}},
+ {id:'rest',name:'Restvolumen mit Bohrung (Etappe 3)',gen:()=>{
+   const a=ZW([40,50,60,80]),b=ZW([30,40,50]),c=ZW([10,12,15,20]),d=ZW([8,10,12,16,20]),Vq=a*b*c/1000,Vbx=Math.PI*(d/2)*(d/2)*c/1000,Vb=TR_R(Vbx,2),Vr=TR_R(Vq-Vbx,2);
+   return {type:'calc',text:`Eine Platte ist ${a} mm lang, ${b} mm breit und ${c} mm dick. Sie hat eine Durchgangsbohrung Ø${d} mm durch die Dicke. ${OP('Berechne')} zuerst das Volumen der Platte ohne Bohrung in cm³. ${OP('Berechne')} dann das Volumen der Bohrung in cm³. ${OP('Berechne')} zuletzt das Restvolumen in cm³. Runde auf zwei Nachkommastellen.`,rows:[
+     {pre:'Platte ohne Bohrung:',ans:Vq,tol:.01,u:'cm³',traps:TR_F(Vq,.01,[[a*b*c,'Das ist das Volumen in mm³. Teile durch 1000 für cm³.']])},
+     {pre:'Bohrung:',ans:Vb,tol:.01,u:'cm³',traps:TR_F(Vb,.01,[[TR_R(4*Vbx,2),'Hier steckt der Durchmesser statt des Radius in der Formel.'],[TR_R(Vbx*1000,0),'Das ist das Volumen in mm³. Teile durch 1000.']])},
+     {pre:'Restvolumen:',ans:Vr,tol:.02,u:'cm³',traps:TR_F(Vr,.02,[[TR_R(Vq+Vbx,2),'Die Bohrung nimmt Material weg. Ziehe ihr Volumen ab.'],[TR_R(Vq-4*Vbx,2),'Für die Bohrung ist der Durchmesser statt des Radius eingesetzt.']])}]}}}
+];
+
+/* ---------- Exit-Ticket: am Anfang des Übens (Mi 09.12.), ohne Hilfen, Antworten ins Heft ---------- */
+const EXIT={frage:'Warum ist der volle Zylinder eine Obergrenze für die Masse? Welche Regel im Modell hält die Nut über der Achse, auch wenn sich d ändert?',minuten:7,aufgaben:[
+ {kurz:'Obergrenze der Masse',ueben:'Aufgabe e und f',training:'Obergrenze der Masse',
+  text:`Ein Bolzen aus Stahl (ρ = 7,85 g/cm³) entsteht aus einem Zylinder mit Ø20 mm und 70 mm Länge. ${OP('Berechne')} das Volumen des Vollzylinders in cm³. Runde auf zwei Nachkommastellen. ${OP('Berechne')} dann die Obergrenze der Masse mit Rechnung. Runde auf eine Nachkommastelle.`,
+  loesung:'r = 10 mm, V₀ = π · 10² · 70 mm³ ≈ 21 991 mm³ ≈ 21,99 cm³. m₀ = 7,85 g/cm³ · 21,99 cm³ ≈ 172,6 g.'},
+ {kurz:'Nut nach einer Änderung',ueben:'Aufgabe c',training:'Nut nach einer Änderung',
+  text:`Im Modell liegt die Nutmitte fest 25 mm vom linken Rand des Grundkreises. Der Parameter d ändert sich von 50 mm auf 60 mm. ${OP('Bestimme')} mit Rechnung, wie weit die Nutmitte danach von der Achse entfernt ist. ${OP('Nenne')} dann in einem Satz eine Bedingung, die verhindert, dass die Nut neben der Achse liegt.`,
+  loesung:'Die Achse liegt 60 mm : 2 = 30 mm vom linken Rand. 30 mm − 25 mm = 5 mm neben der Achse. Bedingung: Die Nutmitte liegt auf der senkrechten Mittellinie über der Achse.'},
+ {kurz:'Ansichten deuten',ueben:'Aufgabe a und b',training:'Ansichten und Angaben zuordnen',
+  text:`Die Stirnansicht eines Teils zeigt einen Kreis mit zwei parallelen Sehnen. ${OP('Nenne')} zwei verschiedene Körper, die genau diese Stirnansicht haben. ${OP('Gib')} dann an, welche Ansicht du zusätzlich brauchst. ${OP('Begründe')} das in einem Satz.`,
+  loesung:'Zum Beispiel ein langer Bolzen mit zwei Abflachungen und eine dünne Scheibe mit zwei Abflachungen. Du brauchst die Seitenansicht, weil nur sie die Länge des Teils und der Abflachungen zeigt.'}
+]};
+
 /* ---------- Plan im Einstieg: Mini-Skizzen und Bild der fertigen Werkstattkarte ---------- */
 const RW_SK1=()=>SKIZZE(`<circle cx="32" cy="45" r="22"/><path d="M20 26h24M20 64h24M13 34v22M51 34v22" stroke="#c2410c"/><path d="M66 27h18v6h10v-6h18v36H66z"/>`,{aria:'Kreis mit vier geraden Stücken neben einem Rechteck mit Kerbe'});
 const RW_SK2=()=>SKIZZE(`<path d="M8 35h24v20H8zM48 35h24v20H48zM88 35h24v20H88z"/><path d="M33 45h13M73 45h13" stroke="#17607a"/><path d="M41 41l5 4-5 4M81 41l5 4-5 4" stroke="#17607a"/>`,{aria:'Liste von Bauschritten mit Pfeilen'});
@@ -2531,7 +2673,7 @@ const LEVELS=[
   hints:['Schau auf das Bild der Werkstattkarte. Was steht darauf?','Nachrechnen kann man erst, wenn das Modell geplant ist.','Ganz am Anfang steht die Frage: Wie sieht das Teil überhaupt aus?']},
  {type:'info',html:()=>person(`<p>Danke, ${nm()}! Mit eurem Plan baut Tarik das Modell nicht noch einmal falsch. Hier ist euer Fahrplan. Am Ende prüft Herr Dietrich aus der Qualitätssicherung eure Ergebnisse. Überzeugt ihn!</p>`)+
    `<div class="mission" style="margin-top:6px"><h3>🧭 Unser Auftrag</h3><dl><dt>Wer?</dt><dd>${CONFIG.board.wer}</dd><dt>Ziel?</dt><dd>${CONFIG.board.ziel}</dd><dt>Wie?</dt><dd>${CONFIG.board.wie}</dd></dl></div>
-   <div class="task"><b>Heute:</b> Level 1 Ansichten deuten → Level 2 Das Modell planen → 🤝 Partneraufgabe → ⚔️ Modellabnahme mit Werkstattkarte → 🎯 Quiz</div>
+   <div class="task"><b>Heute:</b> Level 1 Ansichten deuten → Level 2 Das Modell planen → 🤝 Partneraufgabe → ⚔️ Modellabnahme mit Werkstattkarte → 🎯 Quiz. Freiwillig danach: 🏋️ Trainingsraum</div>
    <div class="merke spiel"><b>🎖 Dein Rang:</b> Du startest als <b>Praktikant</b>. Überzeugst du den Prüfer, wirst du <b>Modellplaner</b>.</div>`}
 ]},
 /* ===== 1 Level 1: Ansichten deuten ===== */
@@ -2546,7 +2688,7 @@ const LEVELS=[
   pre:()=>RW_FIG(RW_ZWEI(RW_AB)),parts:[
    ['Der Achsbolzen ist ein Zylinder mit vier ',['Abflachungen am linken Ende','Abflachungen über die ganze Länge','Nuten am linken Ende'],0,'. '],
    ['Oben hat er eine ',['Nut, die von vorn verdeckt ist','Abflachung, die von vorn verdeckt ist','Bohrung, die von vorn verdeckt ist'],0,'. '],
-   ['Die Stirnansicht allein ',['zeigt die Länge nicht, auch eine dünne Scheibe sähe so aus','zeigt den Durchmesser nicht, auch ein dicker Würfel sähe so aus','zeigt alles, nur dieser Bolzen sieht so aus'],0,'.']],
+   ['Die Stirnansicht allein ',['zeigt die Länge nicht, auch eine dünne Scheibe würde so aussehen','zeigt den Durchmesser nicht, auch ein dicker Würfel würde so aussehen','zeigt alles, nur dieser Bolzen sieht so aus'],0,'.']],
   okfb:'Genau: ein Zylinder mit vier Abflachungen am linken Ende und einer Nut oben. Erst beide Ansichten zusammen zeigen das. Die Stirnansicht allein passt auch zu einer dünnen Scheibe.',
   einfach:{text:`${OP('Beschreibe')} den Bolzen. Schau auf beide Bilder und fülle die drei Lücken.`},
   hints:['Wo hören die geraden Linien in der Seitenansicht auf?','Oben liegt eine längliche Vertiefung. Von vorn liegt sie hinter dem Material.','Von vorn siehst du nichts, was in Blickrichtung liegt, also keine Länge.']},
@@ -2634,7 +2776,7 @@ const LEVELS=[
   q:'Welcher Vorteil stimmt?',o:[
    {t:'Ändert sich ein Maß, ändern sich alle vier gleich mit.',ok:1,fb:'Genau. Das Muster hängt an einer einzigen Abflachung. So bleiben alle vier gleich, auch nach jeder Änderung.'},
    {t:'Mit dem Muster kann man jede Abflachung getrennt ändern.',fb:'Genau das soll nicht passieren. Ändert sich ein Maß nur an einer, sind die vier nicht mehr gleich.'},
-   {t:'Mit dem Muster wird der Bolzen am Ende leichter.',fb:'Die Masse hängt an den Maßen. Das Muster ändert nur, wie das Modell aufgebaut ist.'},
+   {t:'Mit dem Muster wird der Bolzen am Ende leichter.',fb:'Die Masse hängt an den Maßen. Das Muster ändert nur den Aufbau des Modells.'},
    {t:'Mit dem Muster braucht man keine Ansichten mehr.',fb:'Die Fertigung braucht die Ansichten trotzdem. Sie entstehen zum Schluss aus dem Modell.'}],
   wb:{w:['muster','feature','parameter'],s:['Mit einem Muster bleiben …, weil …']},
   einfach:{text:`Tarik zeichnet vier gleiche flache Stellen einzeln. Jede hat ein eigenes Maß. ${OP('Erläutere')}, warum ein ${T('muster')} mit 90° besser ist.`},
@@ -2663,20 +2805,21 @@ const LEVELS=[
  {type:'cloze',title:'Die Werkstattkarte WK-05',text:`${OP('Vervollständige')} die Werkstattkarte für den Achsbolzen. Ein Probeteil aus der Fertigung wiegt ${fmt(RW_PROBE,1)} g. Die Obergrenze aus der Partneraufgabe ist 271,4 g.`,
   data:()=>RW_DATEN(),parts:[
    ['<b>Features:</b> 1. Zylinder, 2. ',['Nut','Ansichten','Abflachungen'],0,', 3. eine Abflachung mit Muster 4 × 90°, 4. Ansichten.<br>'],
-   ['<b>Bedingung:</b> Die Nutmitte liegt ',['auf der Mittellinie über der Achse','fest 20 mm vom linken Rand','dort, wo Tarik sie hinschiebt'],0,'.<br>'],
+   ['<b>Bedingung:</b> Die Nutmitte liegt ',['auf der Mittellinie über der Achse','fest 20 mm vom linken Rand des Kreises','an einer Stelle, die Tarik von Hand wählt'],0,'.<br>'],
    [`<b>Kontrollschritt:</b> Das Probeteil mit ${fmt(RW_PROBE,1)} g `,['ist nicht der Achsbolzen, es liegt über 271,4 g','ist der Achsbolzen, es liegt nahe bei 271,4 g','ist der Achsbolzen, denn die Waage misst genauer'],0,'.']],
   okfb:'Die Werkstattkarte ist fertig. Herr Dietrich nimmt sie ab.',doc:wkDoc,
   einfach:{text:`${OP('Vervollständige')} die Werkstattkarte. Ein Probeteil wiegt ${fmt(RW_PROBE,1)} g. Der volle Zylinder wiegt 271,4 g.`},
   hints:['Nach dem Grundkörper kommt laut Merkkasten die Nut.','Ein fester Wert wandert bei einer Änderung von d nicht mit.','Ein Teil aus dem Zylinder kann nicht schwerer sein als der volle Zylinder.'],recap:[2,1]}
 ]},
-/* ===== 5 Quiz ===== */
+/* ===== 5 Trainingsraum (freiwillig, zählt nicht zur Zeit) ===== */
+{title:'Trainingsraum',tag:'Training',sub:'Freiwillig: Aufgaben mit immer neuen Zahlen',badge:'🏋️ Trainiert',num:'🏋️',icon:'🏋️',hour:H1,short:'Training',training:1,steps:[
+ {type:'training',title:'Trainingsraum: Ansichten, Modellplan und Obergrenze',ziel:3,verfahren:TR_VERFAHREN}
+]},
+/* ===== 6 Quiz ===== */
 {title:'Abschlussquiz',tag:'Quiz',sub:'Fachbegriffe im Kahoot-Stil',badge:'🎯 Begriffs-Profi',num:'🎯',hour:H1,steps:[]}
 ];
 const QUIZ=[
- {q:'Eine Abflachung erscheint in der Stirnansicht als …',o:[{t:'Kreis'},{t:'Sehne',ok:1},{t:'Strichlinie'},{t:'Punkt'}],why:'Eine ebene Fläche am runden Teil zeigt sich von vorn als gerade Verbindung zweier Kreispunkte.'},
  {q:'Ein Parameter im CAD-Modell ist …',o:[{t:'ein veränderbares Maß',ok:1},{t:'ein fester Bauschritt'},{t:'eine Regel für Lagen'},{t:'eine fertige Ansicht'}],why:'Parameter sind Maße wie d = 40 mm, die du später ändern kannst.'},
- {q:'Eine Nut ist festgelegt durch …',o:[{t:'Radius und Winkel'},{t:'Masse und Dichte'},{t:'Lage, Breite, Tiefe',ok:1},{t:'Sehne und Achse'}],why:'Eine Nut ist eine längliche Vertiefung mit Lage, Breite und Tiefe.'},
- {q:'Vier gleiche Abflachungen als Muster liegen im Abstand …',o:[{t:'45°'},{t:'180°'},{t:'360°'},{t:'90°',ok:1}],why:'Der volle Kreis hat 360°, verteilt auf vier gleiche Abflachungen.'},
  {transfer:1,q:'Eine Dose zeigt von oben einen Kreis. Was zeigt sicher, dass sie ein Zylinder ist?',o:[{t:'eine Ansicht von der Seite',ok:1},{t:'ein größerer Kreis von oben'},{t:'eine zweite Ansicht von oben'},{t:'die Farbe und das Etikett'}],why:'Von oben könnte es auch eine Kugel oder ein Kegel sein. Erst die Seite zeigt die geraden Kanten.'},
  {transfer:1,q:'Du stichst aus 500 g Teig Plätzchen aus. Die Plätzchen wiegen zusammen …',o:[{t:'mindestens 500 g'},{t:'höchstens 500 g',ok:1},{t:'genau 250 g'},{t:'über 500 g'}],why:'Wie beim Vollzylinder: Ausstechen nimmt nur weg. 500 g sind die Obergrenze.'}
 ];
