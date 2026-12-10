@@ -91,6 +91,8 @@ button{touch-action:manipulation;cursor:pointer;user-select:none;-webkit-user-se
 .task{background:#eaf3f7;border-left:5px solid var(--blue);border-radius:10px;padding:10px 12px;margin:10px 0}
 .merke{background:#fff8e1;border-left:5px solid var(--gold);border-radius:10px;padding:10px 12px;margin:10px 0}
 .merke b:first-child{color:#7a5a00}
+.mkkopf{margin:14px 0 4px;font-size:16px;color:var(--ink)}
+.mkop{margin:12px 0 2px;font-size:14px;color:#7a5a00}
 .review{background:var(--okbg);color:var(--ok);border-radius:10px;padding:8px 12px;margin-bottom:10px;font-weight:700;font-size:15px}
 .story{display:flex;gap:12px;align-items:flex-start;margin-bottom:8px}
 .ava{flex:0 0 54px;height:54px;border-radius:50%;background:#ffe2d6;display:grid;place-items:center;font-size:30px}
@@ -659,8 +661,38 @@ const OP=o=>`<span class="op">${o}</span>`;
 /* ---------- Zustand ---------- */
 const S0={name:'',points:0,done:{},awarded:{},solved:{},maxStep:{},stepIdx:{},hints:0,quiz:{},teacher:false,sim:{},timer:null,bossHints:{},sci:false,seen:{},
   stufe:null,help:{},ampel:{},notes:{},votes:{},shop:{},team:{},tp:{},kg:{},kette:{},plan:null,balken:null,
-  ik:{},fa:{},ikb:{},gruppe:null,ver:{},gp:{}};   // ik: Ich-kann-Ampel je Level (nur lokal) · fa: Fehleranalyse je Schritt · ver: Fehlversuche bis zur Lösung · gp: Ergebnis der Gegenprobe je Level · ikb: Handzeichen-Auswertung (Lehrkraft) · gruppe: 2 oder 3
+  ik:{},fa:{},ikb:{},gruppe:null,ver:{},gp:{},tr:{},trP:0,exit:null};   // ik: Ich-kann-Ampel je Level (nur lokal) · fa: Fehleranalyse je Schritt · ver: Fehlversuche bis zur Lösung · gp: Ergebnis der Gegenprobe je Level · ikb: Handzeichen-Auswertung (Lehrkraft) · gruppe: 2 oder 3 · tr: Trainingsraum je Verfahren · exit: Selbstkontrolle des Exit-Tickets
 let state;
+/* Freigabe für die ganze Klasse: CONFIG.freigabe={url:'../freigabe.json',etappe:N} (build_sim.py --freigabe ... --etappe N).
+   Steht in der Datei {"frei_bis": M} mit M >= N, gilt der freie Modus (FREI): alle Stationen und Schritte offen, Freigabe- und
+   Partnercodes überspringbar, „Lösung zeigen“ sofort. Das Ergebnis wird auf dem Gerät gemerkt, damit es auch offline gilt.
+   Ohne Netz, ohne Datei oder bei file:// bleibt der letzte bekannte Stand. Sagt die Datei „nicht frei“, ist der Modus wieder aus. */
+let FREI=false;
+const FREI_KEY=()=>'la-frei|'+CONFIG.key;
+function freiMerken(on){try{if(on)localStorage.setItem(FREI_KEY(),'1');else localStorage.removeItem(FREI_KEY())}catch(e){}}
+function freiGemerkt(){try{return localStorage.getItem(FREI_KEY())==='1'}catch(e){return false}}
+function freigabeLaden(){const F=CONFIG.freigabe;if(!F||!F.url||!(F.etappe>0))return;FREI=freiGemerkt();
+  if(!/^https?:$/.test(location.protocol)||typeof fetch!=='function')return;
+  fetch(F.url,{cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{if(!d)return;const on=Number(d.frei_bis)>=F.etappe;
+    if(on===FREI)return;FREI=on;freiMerken(on);
+    if(!$('#home').classList.contains('hidden'))renderHome();else if(cur)renderStep();
+    if(on)toast('🔓 Deine Lehrkraft hat dieses Lernabenteuer freigeschaltet. Alle Stationen sind offen.')}).catch(()=>{})}
+/* Fortschritt sichern: Datei mit dem Zustand (ohne Lehrkraft-Modus) und einer Prüfsumme gegen Veränderungen von Hand */
+const sichPruef=t=>code4('sicherung|'+t+'|'+CONFIG.key);
+function sicherungSpeichern(){const z=JSON.parse(JSON.stringify(state));z.teacher=false;const t=JSON.stringify(z);
+  const d={app:'lernabenteuer',key:CONFIG.key,titel:CONFIG.title,datum:new Date().toISOString().slice(0,10),stand:t,pruef:sichPruef(t)};
+  const name=('sicherung_'+CONFIG.key+'_'+(state.name||'ohne-name')).replace(/[^\w.-]+/g,'_')+'.json';
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(d)],{type:'application/json'}));a.download=name;
+  document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
+  toast('💾 Sicherung gespeichert: '+esc(name))}
+// Ergebnis: null = ok, sonst Fehlertext
+function sicherungPruefen(txt){let d;try{d=JSON.parse(txt)}catch(e){return 'Das ist keine Sicherungsdatei.'}
+  if(!d||d.app!=='lernabenteuer'||typeof d.stand!=='string')return 'Das ist keine Sicherungsdatei.';
+  if(d.key!==CONFIG.key)return `Diese Sicherung gehört zu einem anderen Lernabenteuer${d.titel?' („'+esc(d.titel)+'“)':''}.`;
+  if(d.pruef!==sichPruef(d.stand))return 'Die Datei wurde verändert und kann nicht eingelesen werden.';
+  return null}
+function sicherungEinlesen(txt){const f=sicherungPruefen(txt);if(f)return f;const t=state.teacher;
+  state=Object.assign(JSON.parse(JSON.stringify(S0)),JSON.parse(JSON.parse(txt).stand));state.teacher=t;save();return null}
 function load(){try{const s=JSON.parse(localStorage.getItem(CONFIG.key));if(s)return Object.assign(JSON.parse(JSON.stringify(S0)),s)}catch(e){}return JSON.parse(JSON.stringify(S0))}
 function save(){try{localStorage.setItem(CONFIG.key,JSON.stringify(state))}catch(e){}}
 /* Lehrkraft-Code: pruefen (Fingerabdruck, ohne Fingerabdruck nur in Testbauten der Klartext aus CONFIG.code) und gemeinsamen Zugang nutzen */
@@ -830,10 +862,36 @@ function glossarHTML(){
   return `<dl class="gloss">${ks.map(k=>{const g=GL[k],gr=gram(g);return `<div class="ge"><dt>${g[0]}${gr?`<span class="gram">${gr}</span>`:''}</dt><dd>${g[1]}${g[2]?`<div class="gx">Beispiel: ${g[2]}</div>`:''}</dd></div>`}).join('')}</dl>`+
     (Object.keys(GL).length>ks.length?`<p class="tip">Weitere Begriffe erscheinen, sobald du sie in den Etappen kennenlernst.</p>`:'');
 }
+// Merkkästen der Etappe für den Ordner: jeder fachliche .merke-Kasten aus info-Schritten und Aufgabentexten,
+// genau wie im Abenteuer, aber nur aus Schritten, die der Schüler schon gesehen hat (Lehrkraft und Freigabe: alle).
+// Kästen zum Spiel (Sterne, Gegner-Regeln, Rollen, Freigabecodes) bleiben draußen.
+// Erzwingen: class="merke ordner", ausschließen: class="merke spiel".
+const MERKE_SPIEL=/⭐|So funktioniert|Freigabecode|Lebensbalken|Teambonus|Rückblick|\bRolle [A-C]\b|Shop|Präsentation|\bRang\b|Ränge/;
+function merkeSammeln(){
+  const out=[],gesehen=new Set();
+  homeOrder().forEach(li=>{const L=LEVELS[li];
+    if(!L||L.quiz||L.warm||L.regeln||L.praes||L.plenum||L.klasse||L.sicherheit)return;
+    const alle=state.teacher||FREI||state.done[li];
+    if(!alle&&state.stepIdx[li]==null)return;
+    const bis=alle?L.steps.length-1:Math.max(state.stepIdx[li]||0,state.maxStep[li]||0);
+    const boxes=[];
+    L.steps.forEach((S0,si)=>{if(si>bis)return;const S=variant(S0);let h='';
+      try{h=(S.type==='info'?val(S.html)||'':'')+(S.text?val(S.text):'')}catch(e){return}
+      if(!h||h.indexOf('merke')<0)return;
+      const d=document.createElement('div');d.innerHTML=h;
+      $$('.merke',d).forEach(m=>{if(m.parentElement&&m.parentElement.closest('.merke'))return;
+        const t=plain(m.innerHTML).replace(/\s+/g,' ').trim();
+        if(!t||gesehen.has(t))return;
+        if(!m.classList.contains('ordner')&&(m.classList.contains('spiel')||MERKE_SPIEL.test(t)))return;
+        gesehen.add(t);const c=m.cloneNode(true);
+        $$('input,button,select,textarea',c).forEach(x=>x.parentNode.removeChild(x));boxes.push(c.outerHTML)})});
+    if(boxes.length)out.push(`<h4 class="mkop">${L.title}</h4>`+boxes.join(''))});
+  return out.length?`<div class="mkord">${out.join('')}</div>`:'';
+}
 function openData(tab){
-  const n=Object.keys(GL).filter(k=>state.teacher||state.seen[k]!=null).length;
+  const n=Object.keys(GL).filter(k=>state.teacher||state.seen[k]!=null).length,MK=merkeSammeln();
   sheet(`<h3>📂 Daten & Begriffe</h3><div class="tabs" role="tablist"><button role="tab" data-tab="d" class="${tab!=='g'?'on':''}">📊 Daten & Formeln</button><button role="tab" data-tab="g" class="${tab==='g'?'on':''}">📘 Glossar (${n})</button></div>
-   <div id="dTab" class="${tab==='g'?'hidden':''}">${DATA()}</div><div id="gTab" class="${tab==='g'?'':'hidden'}">${glossarHTML()}</div>
+   <div id="dTab" class="${tab==='g'?'hidden':''}">${MK?`<h4 class="mkkopf">📌 Merkkästen</h4>${MK}<h4 class="mkkopf">📊 Daten</h4>`:''}${DATA()}</div><div id="gTab" class="${tab==='g'?'':'hidden'}">${glossarHTML()}</div>
    <button class="btn sec" style="width:100%;margin-top:12px" data-close>Schließen</button>`,s=>{
     $$('[data-tab]',s).forEach(b=>b.onclick=()=>{const g=b.dataset.tab==='g';$('#dTab',s).classList.toggle('hidden',g);$('#gTab',s).classList.toggle('hidden',!g);$$('[data-tab]',s).forEach(x=>x.classList.toggle('on',x===b))})});
 }
@@ -926,13 +984,29 @@ function rankName(i){if(!SACH)return RANKS[i];const k=CONFIG.kompetenz;return k&
 // Inhalte verwenden weiter die ursprünglichen Indizes: recap:[li,si] und levelOpen(n) werden umgerechnet (ORIG).
 let ORIG=[],HALTS=[],KLASSEN=[],PARTNER=[],KETTEN=[],LABOR=[],VERSUCHE=[];
 const haltCode=n=>String(1000+hashStr(CONFIG.key+'|halt|'+n)%9000);
+const exitCode=n=>String(1000+hashStr(CONFIG.key+'|exit|'+n)%9000);
+/* Exit-Ticket (EXIT={frage,minuten,aufgaben:[{text,loesung,kurz,ueben,training}]} in content.js, sonst nichts): eigene Etappe nach dem Abschlussquiz.
+   Bearbeitet wird es am Anfang der nächsten Übungsstunde: Code 1 öffnet die Aufgaben (ohne Hilfen, Antworten ins Heft),
+   Code 2 zeigt die Lösung. Danach tragen die Schüler ein, was richtig war. Das Ergebnis steht neben der Ich-kann-Ampel (Gegenprobe). */
+const hatExit=()=>typeof EXIT!=='undefined'&&!!EXIT&&!!(EXIT.aufgaben||[]).length;
+function warmHinten(){if(PRAK()||CONFIG.aufwaermen!=='hinten'||typeof AUFWAERMEN==='undefined'||!AUFWAERMEN||!AUFWAERMEN.length)return;const A=AUFWAERMEN;
+  LEVELS.push({title:'Wiederholung (freiwillig)',tag:'Wiederholung',sub:`${A.length} kurze Fragen aus den letzten Etappen`,badge:'🔁 Wiederholt',num:'🔁',icon:'🔁',short:'Wiederholung',roadH:'Zusatz',warm:true,opt:true,
+    steps:A.map((q,k)=>Object.assign({type:'mcq',title:`Wiederholung ${k+1}/${A.length}`+(q.woche!=null?(typeof q.woche==='number'?` · aus Etappe ${q.woche}`:` · ${q.woche}`):''),hints:[]},q))})}
+function exitAnhaengen(){if(!hatExit()||PRAK()||LEVELS.some(L=>L.exit))return;
+  LEVELS.push({title:'Exit-Ticket',tag:'Exit-Ticket',sub:'Am Anfang der nächsten Übungsstunde, ohne Hilfen',badge:'🎟️ Exit-Ticket',num:'🎟️',icon:'🎟️',short:'Exit-Ticket',roadH:'Üben',exit:true,
+    steps:[{type:'freigabe',code:exitCode(0),title:G('🎟️ ','')+'Exit-Ticket: Start in der Übungsstunde',
+        msg:`Das Exit-Ticket ${G('bearbeitest du','bearbeiten Sie')} am Anfang der nächsten Übungsstunde, ohne Hilfen. Es zeigt, was vom Lernen hängen geblieben ist. ${G('Leg dein Heft bereit.','Legen Sie Ihr Heft bereit.')} Die Lehrkraft nennt den <b>Freigabecode</b>.`},
+      {type:'exit',title:'Exit-Ticket: Antworten ins Heft'},
+      {type:'freigabe',code:exitCode(1),title:'Lösung freischalten',msg:`${G('Bist du','Sind Sie')} fertig? Wenn alle fertig sind, nennt die Lehrkraft den <b>Freigabecode</b> für die Lösung.`},
+      {type:'exitLsg',title:'Lösung: '+G('Was hattest du richtig?','Was hatten Sie richtig?')}]})}
+function exitAmpel(){const v=[];LEVELS.forEach(L=>{if(!ikOn(L))return;const R=state.ik[L._o]||{};(L.ichkann||[]).forEach((t,i)=>{const a=(R.n||{})[i]||(R.v||{})[i];if(a)v.push(a)})});return v}
 const kgCode=n=>String(1000+hashStr(CONFIG.key+'|klasse|'+n)%9000);
 const regelCode=()=>String(1000+hashStr(CONFIG.key+'|regeln')%9000);
 const laborCode=()=>String(1000+hashStr(CONFIG.key+'|labor')%9000);
 const versuchCode=n=>String(1000+hashStr(CONFIG.key+'|versuch|'+n)%9000);
 const praesCode=()=>String(1000+hashStr(CONFIG.key+'|praes')%9000);
 // Präsentation des Lernblatts am Ende: 15 min (ab 45 min Einheit), sonst kürzer. CONFIG.praes = {aufgaben:[…], gruppen:n} ist optional.
-const praesMin=()=>{const m=CONFIG.minuten||90;return m>=45?15:m>=30?10:5};
+const praesMin=()=>{const P=CONFIG.praes||{};if(P.minuten)return P.minuten;const m=CONFIG.minuten||90;return m>=45?15:m>=30?10:5};   // CONFIG.praes.minuten setzt die Dauer fest
 const zuhoerListe=()=>[G('Vergleiche mit deinem Lernblatt: ✓ bei gleichem Ergebnis, ? bei anderem oder Unklarem.','Vergleichen Sie mit Ihrem Lernblatt: ✓ bei gleichem Ergebnis, ? bei anderem oder Unklarem.'),
   G('Formuliert als Gruppe eine Rückfrage oder Ergänzung (eine Zeile auf dem Lernblatt).','Formulieren Sie als Gruppe eine Rückfrage oder Ergänzung (eine Zeile auf dem Lernblatt).')];
 function praesAufgaben(){const P=CONFIG.praes||{};if(P.aufgaben&&P.aufgaben.length)return P.aufgaben.map(plain);
@@ -983,6 +1057,9 @@ function versuchMsg(n){const X=VERSUCHE[n],V=X.V;
   return `<div class="gzu"><h3>${G('📵 ','')}Geräte zur Seite</h3><p>${G('Legt Tablet und Handy jetzt zur Seite und arbeitet am echten Aufbau. Tragt jeden Messwert sofort auf Seite 1 des Lernblatts ein.','Legen Sie Tablet und Handy jetzt zur Seite und arbeiten Sie am echten Aufbau. Tragen Sie jeden Messwert sofort auf Seite 1 des Lernblatts ein.')}</p>
    ${V.auftrag?`<div class="task">${val(V.auftrag)}</div>`:''}<p>Zeit: ca. <b>${V.minuten||CONFIG.versuchMinuten||15} min</b>. ${G('Wenn eure Messtabelle vollständig ist, zeigt ihr sie der Lehrkraft. Sie nennt den <b>Freigabecode</b> für die Auswertung.','Wenn die Messtabelle vollständig ist, zeigen Sie sie der Lehrkraft. Sie nennt den <b>Freigabecode</b> für die Auswertung.')}</p></div>
    <details class="given"><summary>Meine Rollenkarte</summary><div class="gb">${vKarten(V)||'Noch keine Rolle gewählt.'}</div></details>`}
+/* Zufall für Trainingsraum-Generatoren: ZZ(a,b,ohne) ganze Zahl von a bis b (ohne die Werte in ohne), ZW(liste) ein Element */
+function ZZ(a,b,ohne){const o=ohne||[];let x,k=0;do{x=a+Math.floor(Math.random()*(b-a+1));k++}while(o.includes(x)&&k<50);return x}
+function ZW(l){return l[Math.floor(Math.random()*l.length)]}
 function prepLevels(){
   LEVELS.forEach((L,i)=>{L._o=i;L.steps.forEach(S=>{if(Array.isArray(S.recap)&&LEVELS[S.recap[0]])S._rc=[LEVELS[S.recap[0]],LEVELS[S.recap[0]].steps[S.recap[1]]]})});   // Schritt als Objekt: eingefügte Schritte verschieben die Indizes
   const out=[];HALTS=[];KLASSEN=[];PARTNER=[];KETTEN=[];LABOR=[];VERSUCHE=[];MG={};
@@ -992,10 +1069,12 @@ function prepLevels(){
     steps:[{type:'info',title:'Gleich: Präsentation des Lernblatts',html:()=>praesHTML(),mount:c=>{if(state.teacher){const b=document.createElement('button');b.className='btn sec';b.style.cssText='width:100%;margin-top:8px';b.textContent='🎲 Auslosen (Beamer)';b.onclick=openLosen;c.appendChild(b)}}},
       {type:'freigabe',code:praesCode(),title:G('📵 Geräte zu','Geräte zu'),msg:`<div class="gzu"><h3>${G('📵 ','')}Geräte zu</h3><p>${G('Legt iPad, Handy und Laptop jetzt weg (Display nach unten oder Deckel zu). Nehmt Lernblatt und Stift.','Legen Sie iPad, Handy und Laptop jetzt weg (Display nach unten oder Deckel zu). Nehmen Sie Lernblatt und Stift.')}</p><p><b>Zuhör-Auftrag</b></p><ol>${zuhoerListe().map(t=>`<li>${t}</li>`).join('')}</ol><p>Wenn Präsentation und Rückfragen vorbei sind, nennt die Lehrkraft den <b>Freigabecode</b>.</p></div>`}]});
   // Spielregeln: kurze Übersicht vor dem Start, Freigabe mit Code, damit wirklich alle die Regeln kennen
-  {const L0=LEVELS[0]||{};out.push({title:'Spielregeln',tag:'Regeln',sub:G('Sterne, Hilfen, Haltepunkte, Klassenbalken','Punkte, Hilfen, Haltepunkte, Klassenbalken'),badge:'📜 Regeln gelesen',num:'📜',icon:'📜',hour:L0.hour,short:'Regeln',roadH:L0.roadH||'Start',regeln:true,
+  // CONFIG.regeln=false: ohne Spielregeln, die Klasse startet direkt mit dem Einstieg (wenn sie die Regeln aus früheren Etappen kennt)
+  if(CONFIG.regeln!==false){const L0=LEVELS[0]||{};out.push({title:'Spielregeln',tag:'Regeln',sub:G('Sterne, Hilfen, Haltepunkte, Klassenbalken','Punkte, Hilfen, Haltepunkte, Klassenbalken'),badge:'📜 Regeln gelesen',num:'📜',icon:'📜',hour:L0.hour,short:'Regeln',roadH:L0.roadH||'Start',regeln:true,
     steps:[{type:'info',title:'So läuft es: die Regeln in Kürze',html:()=>regelnHTML()}].concat(PRAK()?[]:[
       {type:'freigabe',code:regelCode(),title:'Weiter nach den Regeln',msg:'Lest die vier Regeln. Wenn alles klar ist, nennt eure Lehrkraft den <b>Freigabecode</b>.'}])})}
-  if(!PRAK()&&typeof AUFWAERMEN!=='undefined'&&AUFWAERMEN&&AUFWAERMEN.length){const A=AUFWAERMEN,L0=LEVELS[0];
+  // CONFIG.aufwaermen='hinten': das Aufwärmen steht nicht vor dem Einstieg, sondern als freiwillige Wiederholung nach dem Quiz (warmHinten)
+  if(!PRAK()&&CONFIG.aufwaermen!=='hinten'&&typeof AUFWAERMEN!=='undefined'&&AUFWAERMEN&&AUFWAERMEN.length){const A=AUFWAERMEN,L0=LEVELS[0];
     out.push({title:'Aufwärmen',tag:'Wiederholung',sub:`${A.length} kurze Fragen aus den letzten Wochen`,badge:'🔥 Aufgewärmt',num:'🔥',icon:'🔥',hour:L0.hour,short:'Aufwärmen',roadH:L0.roadH||'Start',warm:true,
       steps:A.map((q,k)=>Object.assign({type:'mcq',title:`Aufwärmen ${k+1}/${A.length}`+(q.woche!=null?(typeof q.woche==='number'?` · aus Woche ${q.woche}`:` · ${q.woche}`):''),hints:[]},q,
         k===0&&!q.text?{text:'Drei kurze Fragen aus den letzten Wochen zum Warmwerden. Du kannst das Aufwärmen auch auslassen und gleich mit dem Einstieg anfangen.'}:{}))})}
@@ -1076,7 +1155,7 @@ const ni=i=>ORIG.length&&ORIG[i]!=null?ORIG[i]:i;   // ursprünglicher Index →
 let cur=null,ctx=null,timers=[];
 function clearTimers(){timers.forEach(t=>clearInterval(t));timers=[]}
 // isOpen: aktuelle Indizes (Engine). levelOpen: ursprüngliche Indizes aus content.js (z. B. levelOpen(4) in DATA()).
-function isOpen(i){if(state.teacher||i===0)return true;
+function isOpen(i){if(state.teacher||FREI||i===0)return true;
   if(FREE()){const L=LEVELS[i];
     if(L.mod){if(!state.done[einIdx()]||modMissing(L.mod).length)return false;const ml=modLevels(L.mod),k=ml.indexOf(i);return k===0||!!state.done[ml[k-1]]}
     let j=i-1;while(j>=0&&LEVELS[j].warm)j--;if(j<0)return true;
@@ -1084,7 +1163,7 @@ function isOpen(i){if(state.teacher||i===0)return true;
     return !!state.done[j]}
   let j=i-1;while(j>=0&&LEVELS[j].warm)j--;return j<0||!!state.done[j]}
 function levelOpen(i){return isOpen(ni(i))}
-function reach(li){const L=LEVELS[li];return (state.done[li]||state.teacher)?L.steps.length-1:Math.min(state.maxStep[li]||0,L.steps.length-1)}
+function reach(li){const L=LEVELS[li];return (state.done[li]||state.teacher||FREI)?L.steps.length-1:Math.min(state.maxStep[li]||0,L.steps.length-1)}
 function updPts(){$('#tPts').textContent='⭐ '+state.points}
 function show(id){['home','level','certView'].forEach(x=>$('#'+x).classList.toggle('hidden',x!==id));$('#foot').classList.toggle('hidden',id!=='level');$('#bHome').classList.toggle('hidden',id==='home')}
 function nextOpen(){if(FREE()){const n=homeOrder().find(i=>!state.done[i]&&isOpen(i));return n==null?(LEVELS.some((l,i)=>!state.done[i])?homeOrder().find(i=>!state.done[i]):-1):n}return LEVELS.findIndex((l,i)=>!state.done[i])}
@@ -1208,7 +1287,7 @@ function openLevel(i,si){cur={li:i,si:si!=null?si:(state.done[i]?0:Math.min(stat
 function goStep(si){if(si<0||si>=LEVELS[cur.li].steps.length)return;cur.si=si;renderStep()}
 // Gegner (nicht das Finale): Nach der Einführung wählen die Schüler selbst, welche Aufgabe sie zuerst angreifen.
 const bossFree=li=>{const L=LEVELS[li];return !!(L&&L.boss&&!L.final)};
-const bossOpen=li=>(state.maxStep[li]||0)>=1||!!state.done[li]||state.teacher;
+const bossOpen=li=>(state.maxStep[li]||0)>=1||!!state.done[li]||state.teacher||FREI;
 const bossTodo=li=>LEVELS[li].steps.map((S,i)=>S.type!=='info'&&!S.knobel&&!S.bonus&&!state.solved[li+'-'+i]?i:-1).filter(i=>i>=0);
 function renderDots(){
   const L=LEVELS[cur.li],r=bossFree(cur.li)&&bossOpen(cur.li)?L.steps.length-1:reach(cur.li);
@@ -1264,7 +1343,8 @@ function renderStep(){
   {const pl=planLeiste(cur.li);if(pl){box.insertAdjacentHTML('beforeend',pl);bindLeiste(box)}}
   if(L.boss)box.appendChild(bossBar(L,cur.li,!(cur.si===0&&S.type==='info')));
   if(L.klasse&&S.kr!=null)box.appendChild(kgBanner(L));
-  const next=$('#bNext');next.disabled=!was;next.textContent=cur.si===L.steps.length-1?(L.boss?G('Gegner besiegen ⚔️','Prüfauftrag abschließen'):'Abschließen 🏁'):'Weiter ▶';
+  const next=$('#bNext');next.disabled=!was&&!FREI;   // freier Modus: weiter auch ohne Lösen und ohne Freigabecode
+  next.textContent=cur.si===L.steps.length-1?(L.boss?G('Gegner besiegen ⚔️','Prüfauftrag abschließen'):'Abschließen 🏁'):'Weiter ▶';
   const back=$('#bBack');back.disabled=cur.si===0;back.classList.toggle('hidden',!!L.quiz&&cur.si>0);
   $('#bHint').classList.toggle('hidden',!ctx.plan.length);$('#bHint').textContent=hintLabel();
   const card=document.createElement('div');card.className='card';box.appendChild(card);
@@ -1298,7 +1378,7 @@ function renderStep(){
 }
 function updReveal(){
   if(!ctx.reveal||ctx.solved||$('#revBtn'))return;
-  const n=ctx.plan.length,need=stufe()==='p'?3:2;if(!(ctx.attempts>=need||(n&&ctx.hint>=n)))return;
+  const n=ctx.plan.length,need=stufe()==='p'?3:2;if(!(FREI||ctx.attempts>=need||(n&&ctx.hint>=n)))return;
   const b=document.createElement('button');b.id='revBtn';b.className='btn sec small revealbtn';b.textContent=ctx.S.twin?'👁 Lösung zeigen (danach kommt eine Zwillingsaufgabe)':'👁 Lösung zeigen (dann 0 Punkte für diese Aufgabe)';
   b.onclick=()=>{ctx.revealed=true;ctx.reveal();b.remove();const d=document.createElement('div');d.className='hintbox';d.innerHTML=ctx.S.twin?'👁 <b>So sieht die Lösung aus.</b> Lies sie genau. Darunter wartet eine Zwillingsaufgabe: gleicher Weg, andere Werte. Die löst du jetzt selbst.':'👁 <b>So sieht die Lösung aus.</b> Lies sie genau – mit ◀ kannst du die Aufgabe später nochmal selbst lösen.';$('#hintArea').appendChild(d);if(ctx.S.twin)fehlerGate(showTwin);else offerFehler(true)};
   $('#hintArea').appendChild(b);
@@ -1330,8 +1410,8 @@ function fehlerGate(go){const ha=$('#hintArea');if(!faOk()||ctx.fa||!ha){go();re
 function faSumme(){const n={};Object.values(state.fa||{}).forEach(x=>{const id=FA_ALT[x]||x;n[id]=(n[id]||0)+1});return FEHLERTYPEN().filter(f=>n[f.id]).map(f=>({f,n:n[f.id]})).sort((a,b)=>b.n-a.n)}
 
 /* ---------- Rollen in der Zusammenarbeit: Leiste über jeder Aufgabe ---------- */
-const NOROLE=['messung','vrolle','info','ampel','naechster','freigabe','plenum','kette','plan','vote','rolle','kahoot','quizEnd'];
-const workLevel=L=>!(L.warm||L.regeln||L.praes||L.plenum||L.ki!=null||L.quiz||L.partner||L.versuch||L.sicherheit)&&LEVELS.indexOf(L)!==einIdx();   // L.klasse am Level ist die Angabe, die eingefügte Etappe hat ki
+const NOROLE=['exit','exitLsg','training','messung','vrolle','info','ampel','naechster','freigabe','plenum','kette','plan','vote','rolle','kahoot','quizEnd'];
+const workLevel=L=>!(L.exit||L.opt||L.training||L.warm||L.regeln||L.praes||L.plenum||L.ki!=null||L.quiz||L.partner||L.versuch||L.sicherheit)&&LEVELS.indexOf(L)!==einIdx();   // L.klasse am Level ist die Angabe, die eingefügte Etappe hat ki
 // Rotationszähler: wie viele Arbeits-Etappen (Level, Gegner, Finale) vor dieser liegen
 function rolRot(li){return LEVELS.slice(0,li).filter(workLevel).length}
 function rolBelegung(li,si){const L=LEVELS[li],k=L.steps.slice(0,si).filter(x=>!NOROLE.includes(x.type)).length,r=rolRot(li);
@@ -1398,20 +1478,23 @@ function blattAbschnitt(L,phase){const A=blattSec(L),ik=A.filter(ikOn);if(!A.len
   return A[A.length-1]===L?pre+`Merkkasten ergänzen${ik.length?', Ich-kann-Ampel „nachher“ ankreuzen':''}</div>`:''}
 function finishLevel(){
   const i=cur.li,L=LEVELS[i],first=!state.done[i],r0=rankIdx(),pv=planHaken();
-  state.done[i]=true;let lines=[];
+  // Freier Modus: Wer Aufgaben übersprungen hat, bekommt weder Haken noch Sterne für die Etappe. Beides kommt, sobald alle Aufgaben gelöst sind.
+  const offenFrei=FREI&&L.steps.some((S,si)=>!S.bonus&&!S.knobel&&!['info','freigabe','rolle','ampel'].includes(S.type)&&!state.solved[i+'-'+si]);
+  if(!offenFrei)state.done[i]=true;let lines=[];
   const PB=planB(),pNeu=planSteht()?planHaken().map((v,k)=>v&&!pv[k]?k:-1).filter(k=>k>=0):[];
-  if(first&&!L.regeln&&!L.praes){let b=L.warm||L.plenum?10:20;lines.push(`Etappe geschafft: <b>+${b} ⭐</b>`);
+  if(first&&offenFrei)lines.push('Freier Modus: Haken und Sterne für diese Etappe gibt es, wenn alle Aufgaben gelöst sind.');
+  if(first&&!offenFrei&&!L.regeln&&!L.praes){let b=L.warm||L.plenum?10:20;lines.push(`Etappe geschafft: <b>+${b} ⭐</b>`);
     if(L.boss){b+=30;lines.push(G('Gegner überzeugt','Prüfauftrag erledigt')+': <b>+30 ⭐</b>');}
     if(L.partner){const T=state.team[L._o]||{},tb=teamBonus(i);if(T.solo)lines.push('Allein gelöst (Solo-Freigabe): kein Teambonus');else{b+=tb;lines.push(`Teambonus${tb<15?' (nach Fehlversuchen)':''}: <b>+${tb} ⭐</b>`)}}
     state.points+=b;updPts()}
   state.stepIdx[i]=0;save();confetti();
-  const r1=rankIdx(),ub=uebenFor(L);let last=i===LEVELS.length-1,nxI=i+1,toHome=false;
+  const r1=rankIdx(),ub=uebenFor(L);let last=i===LEVELS.length-1||(!L.exit&&!L.opt&&LEVELS.slice(i+1).every(X=>X.exit||X.opt)),nxI=i+1,toHome=false;
   if(FREE()){const O=homeOrder(),c=O.slice(O.indexOf(i)+1).concat(O).find(j=>j!==i&&!state.done[j]&&isOpen(j));
     if(c!=null){nxI=c;last=false}else if(LEVELS.every((l,j)=>state.done[j]))last=true;else{last=false;toHome=true}}
   const nx=LEVELS[nxI];
   sheet(`<div class="win"><div class="big">${L.boss?L.boss.ava:L.badge.split(' ')[0]}</div>
-   <h3 style="margin:10px 0 4px">${L.boss?L.boss.win:L.title+' – geschafft!'}</h3>
-   <p>Neues Abzeichen: <b>${L.badge}</b>${lines.length?'<br>'+lines.join('<br>'):''}</p>
+   <h3 style="margin:10px 0 4px">${offenFrei?L.title+': durchgesehen':L.boss?L.boss.win:L.title+' – geschafft!'}</h3>
+   <p>${offenFrei?lines.join('<br>'):`Neues Abzeichen: <b>${L.badge}</b>${lines.length?'<br>'+lines.join('<br>'):''}`}</p>
    ${(()=>{const nw=Object.keys(state.seen).filter(k=>state.seen[k]===i&&GL[k]);return nw.length?`<div class="newterms"><b>🆕 Neu gelernt:</b> ${nw.map(k=>GL[k][0]).join(' · ')}<br><small>Alle Begriffe findest du im 📂 unter „Glossar“.</small></div>`:''})()}
    ${pNeu.map(k=>{const x=PB.S.schritte[k];return `<div class="newterms plan"><b>${G('🧭 ','')}Plan-Schritt ${k+1} geschafft:</b> ${kCap(x.t)}${x.fach?`<br>Im Level heißt das: <b>${x.fach}</b>`:''}</div>`}).join('')}
    ${ikOn(L)?'':blattAbschnitt(L,'nach')}
@@ -1506,6 +1589,11 @@ function openSettings(){
   <div class="toggle"><span>${G('👥 ','')}Wir arbeiten</span><span class="rsel"><button class="chip ${gruppe()===2?'sel':''}" data-sg="2">zu zweit</button><button class="chip ${gruppe()===3?'sel':''}" data-sg="3">zu dritt</button></span></div>
   <div class="toggle"><span>⏱ Countdown im Abschlussquiz</span><button id="sTim" class="${timerOn()?'':'off'}">${timerOn()?'AN':'AUS'}</button></div>
   <div class="toggle"><span>Ruhige Ansicht<br><small class="tip">weniger Leisten über der Aufgabe, keine Animationen. Gilt für alle Lernabenteuer auf diesem Gerät.</small></span><button id="sRuh" class="${ruhig()?'':'off'}">${ruhig()?'AN':'AUS'}</button></div>
+  <hr style="margin:18px 0;border:0;border-top:1px solid var(--line)"><b>💾 Fortschritt sichern</b>
+  <p class="tip" style="margin:4px 0 8px">Speichert deinen Fortschritt als Datei auf dem Gerät. Geht er verloren (neues Gerät, Browser gelöscht), liest du die Datei hier wieder ein.</p>
+  <button class="btn sec" style="width:100%" id="sBak">💾 Sicherung speichern</button>
+  <button class="btn sec" style="width:100%;margin-top:8px" id="sRes">📂 Sicherung einlesen</button><input type="file" id="sResF" accept=".json,application/json" hidden><div id="sResM" class="tip"></div>
+  ${FREI?'<p class="tip" style="margin:10px 0 0">🔓 Freigeschaltet: Alle Stationen und Schritte sind offen.</p>':''}
   <hr style="margin:18px 0;border:0;border-top:1px solid var(--line)"><b>Für Lehrkräfte</b>
   <p class="tip" style="margin:4px 0 8px">Code eingeben: schaltet alle Etappen frei und zeigt die Lösungsübersicht. Er gilt danach für alle Lernabenteuer auf diesem Gerät.</p>
   <div style="display:flex;gap:8px"><input class="name" id="sPin" placeholder="Code" autocomplete="off"><button class="btn blue" id="sUnl">OK</button></div><div id="sMsg" class="tip"></div>
@@ -1521,6 +1609,13 @@ function openSettings(){
    <button class="btn sec small" style="width:100%;margin-top:6px" id="sCC">Prüfcode berechnen</button><div id="sCR" class="tip"></div></div>`:''}
   <hr style="margin:18px 0;border:0;border-top:1px solid var(--line)">
   <button class="btn sec" style="width:100%" id="sReset">🗑️ Fortschritt löschen</button><button class="btn sec" style="width:100%;margin-top:8px" data-close>Schließen</button>`,(s,close)=>{
+   $('#sBak',s).onclick=sicherungSpeichern;
+   $('#sRes',s).onclick=()=>$('#sResF',s).click();
+   $('#sResF',s).onchange=e=>{const f=e.target.files&&e.target.files[0];if(!f)return;const r=new FileReader();
+     r.onload=()=>{const txt=String(r.result),m=$('#sResM',s),fe=sicherungPruefen(txt);if(fe){m.innerHTML='❌ '+fe;return}
+       const d=JSON.parse(txt),z=JSON.parse(d.stand);m.innerHTML=`Sicherung vom ${esc(d.datum||'?')}${z.name?' von '+esc(z.name):''}, ${Object.keys(z.done||{}).length} Etappen, ${Number(z.points)||0} Punkte. Der jetzige Stand wird ersetzt. <button class="btn blue small" id="sResOk">Einlesen</button>`;
+       $('#sResOk',s).onclick=()=>{sicherungEinlesen(txt);close();renderHome();toast('📂 Sicherung eingelesen.')}};
+     r.readAsText(f);e.target.value=''};
    $('#sSave',s).onclick=()=>{state.name=$('#sName',s).value.trim();save();close();renderHome()};
    $$('[data-sg]',s).forEach(b=>b.onclick=()=>{state.gruppe=+b.dataset.sg;save();$$('[data-sg]',s).forEach(x=>x.classList.toggle('sel',x===b))});
    $('#sStu',s).onclick=()=>{close();pickStufe(()=>{renderHome();openSettings()})};
@@ -1659,7 +1754,7 @@ function balkenState(){if(!state.balken||!Array.isArray(state.balken.e))state.ba
 // Erreichbare Sterne einer Etappe beim ersten Versuch, so wie solved() und finishLevel() sie vergeben (ohne Bonus, Knobel, Zwilling und Quiz):
 // Aufgabe 10, beim Gegner 15, Notiz am Haltepunkt und „Mein nächster Schritt“ 5, Abstimmung vorher 5 und nachher 10,
 // Etappe 20 (Aufwärmen und Haltepunkt 10), Sieg über einen Gegner +30, Teambonus +15. Die eingefügte Klassen-Gegner-Etappe zählt mit.
-function etappeMax(L){if(L.regeln||L.praes||L.quiz)return 0;
+function etappeMax(L){if(L.regeln||L.praes||L.quiz||L.exit||L.opt||L.training)return 0;
   const a=L.steps.reduce((s,S)=>{if(S.bonus||S.knobel||['info','freigabe','rolle','ampel'].includes(S.type))return s;
     if(S.type==='plenum'||S.type==='naechster')return s+5;if(S.type==='vote')return s+(S.phase==='nach'?10:5);return s+(L.boss?15:10)},0);
   return a+(L.warm||L.plenum?10:20)+(L.boss?30:0)+(L.partner?15:0)}
@@ -1784,6 +1879,9 @@ function solText(S){
      case 'akte':return t+(S.q?plain(S.q)+' → '+A(plain(S.o.find(o=>o.ok).t)):'Experiment-Akte (lesen)');
      case 'plenum':{const H=HALTS[S.hi].H;return t+'Offene Frage: '+plain(H.frage)+' · Impulse: '+A((H.impulse||[]).map(plain).join(' / '))}
      case 'freigabe':return t+'Freigabecode '+A(S.code||HALTS[S.hi].code);
+     case 'exit':return t+'<ol>'+EXIT.aufgaben.map(x=>`<li>${plain(val(x.text))} → ${A(plain(val(x.loesung)))}</li>`).join('')+'</ol>';
+     case 'exitLsg':return t+'Selbstkontrolle (richtig, teilweise, falsch), individuell';
+     case 'training':return t+'Trainingsraum mit Zufallsaufgaben: '+A((S.verfahren||[]).map(v=>v.name).join(' · '));
      case 'kette':return t+'Plan: '+A(S.schritte.map((x,k)=>(k+1)+'. '+plain(x.t)+(x.fach?' ('+plain(x.fach)+')':'')).join(' → ')+' → '+plain(S.ziel));
      case 'plan':return t+'individuelle Reihenfolge; Voraussetzungen: '+A((CONFIG.modules||[]).map(m=>m.name+((m.needs||[]).length?' nach '+m.needs.map(n=>modInfo(n).name).join(', '):' frei')).join(' · '));
      case 'rolle':return t+'Gruppengröße, Rolle (A, B, zu dritt auch C) und Teamnummer wählen; Solo-Freigabe mit dem Lehrkraft-Code';
@@ -2021,6 +2119,52 @@ const W={
     state.plan=order.slice();save();fb.className='fb ok';fb.innerHTML=`✅ Dein Plan steht: ${order.map((id,k)=>`${k+1}. ${modInfo(id).name}`).join(' → ')}${S.okfb?'<br>'+S.okfb:''}`;b.disabled=true;api.solved()};
   draw();api.setAuto(()=>{order=planAuto();draw();b.click()});
  },
+ // Exit-Ticket: Aufgaben ohne Hilfen und ohne Rückmeldung, Antworten ins Heft
+ exit:(c,S,api)=>{const A=EXIT.aufgaben;
+  c.insertAdjacentHTML('beforeend',`<div class="merke"><b>${G('✏️ ','')}So geht's:</b> ${G('Schreib','Schreiben Sie')} die Antworten ins Heft, mit Rechnung oder einem Satz, wie in der Klausur. ${G('Leg','Legen Sie')} Hilfen, Rechner und Lernblatt weg. ${G('Du hast','Sie haben')} etwa ${EXIT.minuten||7} Minuten.</div>
+   <ol class="exitl">${A.map(x=>`<li><p class="auftrag">${val(x.text)}</p></li>`).join('')}</ol>`);
+  solved(true);ctx.auto=()=>{}},
+ // Lösung des Exit-Tickets: je Aufgabe richtig, teilweise oder falsch, danach Hinweise fürs Üben und Gegenprobe zur Ampel
+ exitLsg:(c,S,api)=>{const A=EXIT.aufgaben,E=state.exit||{w:{}},W3={r:'✅ richtig',t:'🟡 teilweise',f:'❌ falsch'};
+  c.insertAdjacentHTML('beforeend',`<p>${G('Vergleiche','Vergleichen Sie')} jede Antwort im Heft mit der Lösung. ${G('Sei','Seien Sie')} ehrlich: Das Ergebnis ${G('siehst nur du','sehen nur Sie')}.</p>
+   <ol class="exitl">${A.map((x,i)=>`<li><p class="auftrag">${val(x.text)}</p><div class="hintbox"><b>Lösung:</b> ${val(x.loesung)}</div><div class="dbtns" data-i="${i}">${Object.keys(W3).map(k=>`<button data-w="${k}" class="${E.w[i]===k?'ok':''}">${W3[k]}</button>`).join('')}</div></li>`).join('')}</ol><div class="fb" id="exitFb"></div>`);
+  const fb=$('#exitFb',c);
+  const fertig=()=>{if(A.some((x,i)=>!E.w[i]))return;state.exit=E;save();
+    const r=A.filter((x,i)=>E.w[i]==='r').length,amp=exitAmpel(),g=amp.length?amp.filter(a=>a==='g').length/amp.length:0,quote=r/A.length;
+    const offen=A.filter((x,i)=>E.w[i]!=='r');
+    const tipp=offen.map(x=>`<li>${x.kurz?val(x.kurz)+': ':''}${[x.ueben?'Üben ('+x.ueben+')':'',x.training?'Trainingsraum „'+x.training+'“':''].filter(Boolean).join(' oder ')||'Lösung genau lesen und die Aufgabe noch einmal rechnen'}</li>`).join('');
+    fb.className='fb ok';fb.innerHTML=`<b>${r} von ${A.length} richtig.</b> ${G('Zeig','Zeigen Sie')} das gleich per Handzeichen.`+
+      (offen.length?`<div class="newterms ueb"><b>📝 Damit ${G('übst du','üben Sie')} jetzt zuerst:</b><ul style="margin:4px 0 0">${tipp}</ul></div>`:`<div class="newterms ueb"><b>💪 Alles richtig.</b> Im Üben ${G('kannst du','können Sie')} gleich AFB III, Bonus oder den Trainingsraum wählen.</div>`)+
+      (amp.length?(g>=.5&&quote<.67?`<p class="abgl warn">${G('⚠️ ','')}<b>Gegenprobe:</b> ${G('Deine','Ihre')} Ich-kann-Ampel war überwiegend grün, im Exit-Ticket ${G('hattest du','hatten Sie')} weniger als zwei Drittel richtig. Das ist nach ein paar Tagen normal. Genau dafür ist das Üben da.</p>`
+        :g<.5&&quote>=.67?`<p class="abgl gut">${G('💡 ','')}<b>Gegenprobe:</b> Das Exit-Ticket lief besser als ${G('deine','Ihre')} Ampel. ${G('Du kannst','Sie können')} mehr, als ${G('du denkst','Sie denken')}.</p>`
+        :`<p class="abgl gut"><b>Gegenprobe:</b> Ampel und Exit-Ticket passen zusammen.</p>`):'');
+    if(!ctx.solved)solved(false,5*r)};
+  $$('.dbtns',c).forEach(d=>d.addEventListener('click',e=>{const b=e.target.closest('[data-w]');if(!b)return;const i=+d.dataset.i;E.w[i]=b.dataset.w;
+    $$('[data-w]',d).forEach(x=>x.classList.toggle('ok',x===b));fertig()}));
+  if(A.every((x,i)=>E.w[i]))fertig();
+  ctx.auto=()=>{A.forEach((x,i)=>{const b=$(`.dbtns[data-i="${i}"] [data-w="r"]`,c);b&&b.click()})}},
+ // Trainingsraum: Zufallsaufgaben je Verfahren (verfahren:[{id,name,gen}], gen() liefert einen Schritt vom Typ calc, mcq, decide oder cloze).
+ // Freiwillig: Weiter ist sofort frei. „Verfahren sitzt“ nach ziel (Standard 3) Aufgaben in Folge beim ersten Versuch ohne „Lösung zeigen“.
+ training:(c,S,api)=>{const V=S.verfahren||[],ZIEL=S.ziel||3;if(!state.tr)state.tr={};const T=state.tr,st=id=>T[id]||(T[id]={n:0,ok:0,serie:0,sitzt:0});
+  $('#bNext').disabled=false;state.solved[ctx.key]=1;state.maxStep[cur.li]=Math.max(state.maxStep[cur.li]||0,cur.si+1);save();
+  let wahl=null;const kopf=document.createElement('div'),feld=document.createElement('div');c.appendChild(kopf);c.appendChild(feld);
+  const zeigKopf=()=>{const n=V.reduce((a,v)=>a+st(v.id).n,0);
+    kopf.innerHTML=`<div class="merke"><b>${G('🏋️ ','')}Trainingsraum:</b> Aufgaben mit immer neuen Zahlen. Wenn ${G('du','Sie')} ${ZIEL} Aufgaben eines Verfahrens nacheinander beim ersten Versuch ${G('löst','lösen')}, sitzt das Verfahren. Das ist freiwillig. ${G('Du kannst','Sie können')} jederzeit auf „Weiter“ tippen.<br><b>Aufgaben gerechnet: ${n}</b></div>
+     <div class="wahlb trw"><button class="chip ${wahl==null?'sel':''}" data-v="">🔀 Gemischt</button>${V.map(v=>{const s=st(v.id);return `<button class="chip ${wahl===v.id?'sel':''}" data-v="${v.id}">${s.sitzt?'✅ ':''}${v.name} <small>${s.sitzt?'sitzt':s.serie+'/'+ZIEL}</small></button>`}).join('')}</div>`;
+    $$('[data-v]',kopf).forEach(b=>b.onclick=()=>{wahl=b.dataset.v||null;neu()})};
+  const neu=()=>{let pool=wahl?V.filter(v=>v.id===wahl):V.filter(v=>!st(v.id).sitzt);if(!pool.length)pool=V;const v=ZW(pool),s=st(v.id),X=v.gen();
+    let fehl=0,zeig=false,fertig=false,rev=null;feld.innerHTML='';zeigKopf();
+    const card=document.createElement('div');card.className='card twin';card.innerHTML=`<div class="kicker">${G('🏋️ ','')}${v.name}</div>${X.title?`<h3>${X.title}</h3>`:''}${X.text?`<p class="auftrag">${val(X.text)}</p>`:''}${X.pre?X.pre():''}`;feld.appendChild(card);
+    const nb=()=>{const b=addCheckBtn(card,'Nächste Aufgabe ▶','sec');b.onclick=neu};
+    const a2={card,solved:()=>{if(fertig)return;fertig=true;s.n++;
+        if(!zeig&&!fehl){s.ok++;s.serie++;if((state.trP||0)<30){state.trP=(state.trP||0)+2;state.points+=2;updPts();floatPts('+2')}}else s.serie=0;
+        if(s.serie>=ZIEL&&!s.sitzt){s.sitzt=1;toast(`${G('✅ ','')}<b>${v.name}</b>: Verfahren sitzt!`)}
+        save();zeigKopf();const r=$('.trrev',card);if(r)r.remove();nb()},
+      wrong:()=>{fehl++;if(fehl>=2&&rev&&!$('.trrev',card)){const b=addCheckBtn(card,'👁 Lösung zeigen (zählt nicht für die Serie)','sec trrev');b.onclick=()=>{zeig=true;b.remove();rev()}}},
+      setAuto:f=>{rev=f}};
+    const a0=ctx.auto;W[X.type](card,X,a2);if(!rev&&ctx.auto!==a0)rev=ctx.auto;
+    ctx.auto=()=>{if(!fertig&&rev)rev()}};
+  neu()},
  freigabe:(c,S,api)=>{const B={code:S.code||HALTS[S.hi].code},halt=S.hi!=null&&S.kn==null&&S.kg==null&&!S.code?S.hi:null;
   c.insertAdjacentHTML('beforeend',`<p>${val(S.msg)||'Wartet, bis ihr die Frage im Plenum besprochen habt. Danach nennt eure Lehrkraft den <b>Freigabecode</b>.'}</p>${state.teacher?`<p class="tip">Lehrkraft-Modus: Der Code ist <b>${B.code}</b>.</p>`:''}`);
   const row=document.createElement('div');row.className='crow';row.innerHTML='<span>Freigabecode:</span><input inputmode="numeric" maxlength="4" autocomplete="off" aria-label="Freigabecode">';c.appendChild(row);
@@ -2285,9 +2429,9 @@ function buildQuizLevel(){
    .concat([{type:'quizEnd'}]);
 }
 function start(){
-  if(typeof QUIZ==='undefined')window.QUIZ=[];state=load();if(CONFIG.codeHash)state.teacher=lkAngemeldet();SACH=CONFIG.stil==='sachlich';document.title=CONFIG.title;prepLevels();if(!PRAK())buildQuizLevel();calcInit();setBodyCls();sachInit();
+  if(typeof QUIZ==='undefined')window.QUIZ=[];state=load();if(CONFIG.codeHash)state.teacher=lkAngemeldet();freigabeLaden();SACH=CONFIG.stil==='sachlich';document.title=CONFIG.title;prepLevels();if(!PRAK())buildQuizLevel();warmHinten();exitAnhaengen();calcInit();setBodyCls();sachInit();
   $('#bNext').onclick=()=>{const L=LEVELS[cur.li];if(cur.si<L.steps.length-1){cur.si++;renderStep();return}
-    if(bossFree(cur.li)&&!state.teacher){const td=bossTodo(cur.li);if(td.length){toast(`Noch offen: ${td.map(i=>plain(L.steps[i].title||'Aufgabe')).join(', ')}`);goStep(td[0]);return}}
+    if(bossFree(cur.li)&&!state.teacher&&!FREI){const td=bossTodo(cur.li);if(td.length){toast(`Noch offen: ${td.map(i=>plain(L.steps[i].title||'Aufgabe')).join(', ')}`);goStep(td[0]);return}}
     finishLevel()};
   $('#bBack').onclick=()=>{if(cur&&cur.si>0)goStep(cur.si-1)};
   $('#bHint').onclick=showHint;
@@ -2297,485 +2441,409 @@ function start(){
 /* =================== ENDE ENGINE =================== */
 
 window.FEHLERARTEN=[{"id": "lesen", "t": "Aufgabe falsch gelesen", "e": "👀", "tip": "Lies die Aufgabe noch einmal langsam: Was ist gegeben, was ist gesucht, in welcher Einheit?"}, {"id": "verfahren", "t": "Formel oder Verfahren falsch", "e": "📐", "tip": "Vergleiche deine Formel mit „Daten & Formeln“ im 📂 und mit dem Wortspeicher. Welche Größe gehört wohin?"}, {"id": "rechnen", "t": "Rechenfehler", "e": "🧮", "tip": "Rechne Schritt für Schritt mit dem Rechner nach. Achte auf Vorzeichen, Klammern und das Komma."}, {"id": "deuten", "t": "Begriff unklar", "e": "📘", "tip": "Tippe den Begriff an oder öffne das Glossar im 📂. Erkläre ihn dann deinem Partner in einem Satz."}];
-/* ==== INHALT START: Pyramidenstumpf mit Durchbruch (11NP, Etappe 6, 90 min) ==== */
+/* ==== INHALT START: Pyramidenstumpf mit Durchbruch (11NP, Etappe 6, 45 min, Lebenswelt Popcornbox, Chatbot-Antwort, Faktencheck) ==== */
 const CONFIG={
-  title:'Materialrechnung: Der Sockel',
-  org:'Hollberg Messtechnik · Arbeitsvorbereitung',
-  mission:'Mission: Werkstattkarte WK-06',
-  missionText:'Herr Kemper will wissen, was das Material für seinen Sockel kostet. Dafür braucht die Werkstatt das Volumen und die Masse, mit einer Probe. Schaffst du alle Etappen und überzeugst die Prüfer?',
-  person:{name:'Lena Hoffmann',role:'Fertigung',ava:'👩‍🔧'},
-  defaultName:'Assistent', startEmoji:'🧱📐', nameQuestion:'Du startest heute in der Arbeitsvorbereitung von Hollberg Messtechnik. Wie heißt du?',
-  certTitle:'Kalkulations-Ausweis', certSub:'Pyramidenstumpf mit Durchbruch · Werkstattkarte WK-06', certButton:'Meinen Kalkulations-Ausweis zeigen',
-  nextTime:'In der nächsten Etappe prüfst du, wann ein einfacher Abzug für ein Loch nicht mehr reicht. 🔍',
-  minuten:90,
-  key:'sim-pyramidenstumpf-11np-v1', code:'WK06NP',
-  board:{wer:'Die Arbeitsvorbereitung (eure Klasse): Wir rechnen aus, wie viel Material ein Auftrag braucht.',
-         ziel:'Eine Werkstattkarte mit der Materialrechnung für den Sockel von Herrn Kemper, mit Probe.',
-         wie:'Volumen des Sockels ausrechnen → Mit zwei Quadern vergleichen → Loch vom Volumen abziehen → Gewicht des Sockels ausrechnen → Werkstattkarte schreiben.'},
-  karte:{vorlage:'werkhalle',symbole:{0:'💬',1:'🧱',2:'📐',3:'🧐',4:'🕳️',5:'🤝',6:'⚖️',7:'🏁',8:'🎯'}},
-  ziele:[{t:'ausrechnen, wie viel Material in einem Sockel steckt, der oben schmaler ist als unten.',level:[1]},
-         {t:'dein Ergebnis mit zwei Quadern prüfen und erklären, warum eine schnelle Abkürzung zu viel ergibt.',level:[2,3]},
-         {t:'ein gerades Loch abziehen und die Masse des fertigen Sockels ausrechnen.',level:[4,5,6]}],
-  ws:{fach:'Physiktechnik 11NP',untertitel:'Pyramidenstumpf mit Durchbruch',dauer:'2 Lernstunden à 45 min',fusszeile:'Werkstattkarte WK-06 · Pyramidenstumpf mit Durchbruch'},
-  rankText:{1:'<br>Du darfst Volumen von Sockeln selbst ausrechnen.',2:'<br>Du planst das Material für Aufträge.',3:'<br>Du stellst deine Werkstattkarte im Kundengespräch vor.'}
+  title:'Faktencheck: Die Popcornbox',
+  org:'Filmabend der Klasse · Orga-Team',
+  mission:'Mission: Faktencheck Popcornbox',
+  missionText:'Ein KI-Chatbot hat ausgerechnet, wie viel Popcorn in die Kombi-Box passt. Die Antwort klingt gut. Du rechnest nach und schreibst einen Faktencheck. Schaffst du alle Etappen und überzeugst die Kasse?',
+  person:{name:'Mia',role:'Orga-Team Filmabend',ava:'👩‍🎓'},
+  defaultName:'Faktenprüfer', startEmoji:'🍿📐', nameQuestion:'Du hilfst heute im Orga-Team für den Filmabend der Klasse. Wie heißt du?',
+  certTitle:'Orga-Ausweis', certSub:'Pyramidenstumpf mit Durchbruch · Faktencheck Popcornbox', certButton:'Meinen Orga-Ausweis zeigen',
+  nextTime:'In der nächsten Etappe rechnest du mit runden Bechern. Du prüfst, wann ein einfacher Abzug für ein Loch nicht mehr reicht. 🥤',
+  minuten:45,
+  regeln:false, aufwaermen:'hinten', praes:{minuten:5,aufgaben:['den Faktencheck mit Beleg und Urteil']},   // schneller Start: direkt mit dem Einstieg, Kontextteil kurz
+  key:'sim-pyramidenstumpf-11np-v2', code:'PC06NP',
+  board:{wer:'Das Orga-Team des Filmabends (eure Klasse): Wir prüfen, wie viel Popcorn in die Kombi-Box passt.',
+         ziel:'Ein Faktencheck zur Antwort des Chatbots: Behauptung, Urteil, Beleg mit Rechnung und ein richtiger Satz.',
+         wie:'Volumen der Box ausrechnen → Mit zwei Kästen vergleichen → Schacht vom Volumen abziehen → Antwort prüfen und urteilen.'},
+  karte:{vorlage:'stadt',symbole:{0:'💬',1:'🍿',2:'🥤',3:'🤝',4:'🧐',5:'🏋️',6:'🎯'}},
+  ziele:[{t:'das Volumen der Box berechnen und mit zwei Kästen prüfen.',level:[1,4]},
+         {t:'erklären, warum die Antwort des Chatbots zu viel ergibt.',level:[1,4]},
+         {t:'einen Schacht abziehen und das Gewicht des Popcorns berechnen.',level:[2,3,4]}],
+  ws:{fach:'Physiktechnik 11NP',untertitel:'Pyramidenstumpf mit Durchbruch',dauer:'1 Lernstunde (45 min)',fusszeile:'Faktencheck Popcornbox · Pyramidenstumpf mit Durchbruch'},
+  rankText:{1:'<br>Du darfst Faktenchecks für das Orga-Team jetzt selbst freigeben.'}
 };
-const RANKS=['Praktikant','Volumenrechner','Materialplaner','Kalkulationsprofi'];
+const RANKS=['Praktikant','Faktenprüfer'];
 
-/* ---------- Daten (aus lernen.md) ---------- */
-const PS_S={a1:60,a2:30,h:80,d:15,rho:2.70};        // Sockel von Herrn Kemper (Originalbeispiel), Aluminium
-const PS_P={a1:80,a2:40,h:60,d:20,rho:7.85};        // Stahlsockel der Partneraufgabe
-const PS_V=(a1,a2,h)=>h/3*(a1*a1+a1*a2+a2*a2);      // Stumpf mit Quadraten: sqrt(A1*A2)=a1*a2
+/* ---------- Daten (aus lernen.md, alle Maße in cm) ---------- */
+const PC_K={o:20,u:12,h:15,d:6};           // Kombi-Box: oben 20 × 20, unten 12 × 12, Höhe 15, Becherschacht 6 × 6
+const PC_UE={o:10,u:5,h:12,d:4};           // Übungsbox der Lösungsbeispiele
+const PC_P={o:24,u:16,h:18,d:8};           // Party-Eimer der Partneraufgabe
+const PC_MINI={o:15,u:10,h:12};            // Mini-Box (Gegner 1)
+const PC_KINO={o:16,u:10,h:18,d:6};        // Kino-Box (Gegner 2, Fehlersuche)
+const PC_RHO=0.03;                         // Mias Schätzwert: 1 L lockeres Popcorn wiegt 30 g
+const PC_V=(a1,a2,h)=>h/3*(a1*a1+a1*a2+a2*a2);      // Stumpf mit Quadraten: Wurzel aus A1·A2 = a1·a2
+const PC_MW=(a1,a2,h)=>(a1*a1+a2*a2)/2*h;            // Abkürzung des Chatbots
+const PC_V0=PC_V(PC_K.o,PC_K.u,PC_K.h);              // 3920 cm³
+const PC_VD=PC_K.d*PC_K.d*PC_K.h;                    // 540 cm³
+const PC_REST=PC_V0-PC_VD;                           // 3380 cm³
+const PC_BOT=PC_MW(PC_K.o,PC_K.u,PC_K.h)-PC_VD;      // 3540 cm³ laut Chatbot
 
 const GL={
-  pyramidenstumpf:['Pyramidenstumpf','Eine Pyramide, deren Spitze gerade abgeschnitten ist. Unten und oben liegt je eine Fläche.','Der Sockel unter einer Statue.',{art:'der',pl:'die Pyramidenstümpfe'}],
-  aehnlich:['ähnliche Flächen','Flächen mit gleicher Form, nur unterschiedlich groß. Alle Seiten sind im gleichen Verhältnis kürzer.','Ein Foto und seine Vergrößerung.',{sg:'die ähnlichen Flächen',pl:'die ähnlichen Flächen'}],
-  hoehe:['senkrechte Höhe','Der kürzeste Abstand zwischen unterer und oberer Fläche. Du misst ihn im rechten Winkel, nicht an der schrägen Kante.','Die Höhe eines Tischs misst du gerade nach unten.',{sg:'die senkrechte Höhe',pl:'die senkrechten Höhen'}],
-  untergrenze:['Untergrenze','Ein Wert, den das Ergebnis nicht unterschreiten kann. Hier: der kleine Quader, der ganz in den Sockel passt.','Das Mindestalter für den Führerschein.',{art:'die',pl:'die Untergrenzen'}],
-  obergrenze:['Obergrenze','Ein Wert, den das Ergebnis nicht überschreiten kann. Hier: der große Quader, der den Sockel umschließt.','Das Höchstgewicht in einem Aufzug.',{art:'die',pl:'die Obergrenzen'}],
-  durchbruch:['Durchbruch','Ein Loch, das ganz durch das Bauteil geht.','Das Loch im Boden eines Blumentopfs.',{art:'der',pl:'die Durchbrüche'}],
-  querschnitt:['Querschnitt','Die Fläche, die du siehst, wenn du ein Teil quer durchschneidest.','Die Schnittfläche einer Gurkenscheibe.',{art:'der',pl:'die Querschnitte'}],
-  restvolumen:['Restvolumen','Das Volumen, das nach dem Abziehen übrig bleibt.','Was im Glas bleibt, nachdem du getrunken hast.',{art:'das',pl:'die Restvolumen'}]
+  pyramidenstumpf:['Pyramidenstumpf','Eine Pyramide, deren Spitze gerade abgeschnitten ist. Unten und oben liegt je eine Fläche.','Eine Popcornbox, die oben breiter ist als unten.',{art:'der',pl:'die Pyramidenstümpfe'}],
+  aehnlich:['ähnliche Flächen','Flächen mit gleicher Form, nur verschieden groß. Alle Seiten sind im gleichen Verhältnis länger.','Ein Foto und seine Vergrößerung.',{sg:'die ähnlichen Flächen',pl:'die ähnlichen Flächen'}],
+  hoehe:['senkrechte Höhe','Der kürzeste Abstand zwischen unterer und oberer Fläche. Du misst im rechten Winkel, nicht an der schrägen Kante.','Die Höhe eines Tischs misst du gerade nach unten.',{sg:'die senkrechte Höhe',pl:'die senkrechten Höhen'}],
+  untergrenze:['Untergrenze','Ein Wert, den das Ergebnis nicht unterschreiten kann. Hier: das Volumen des schmalen Kastens, der ganz in die Box passt.','Das Mindestalter für den Führerschein.',{art:'die',pl:'die Untergrenzen'}],
+  obergrenze:['Obergrenze','Ein Wert, den das Ergebnis nicht überschreiten kann. Hier: das Volumen des breiten Kastens, der die Box umschließt.','Das Höchstgewicht in einem Aufzug.',{art:'die',pl:'die Obergrenzen'}],
+  durchbruch:['Durchbruch','Ein Loch oder ein Schacht, die ganz durch den Körper gehen.','Der Schacht für den Becher in der Kombi-Box.',{art:'der',pl:'die Durchbrüche'}],
+  querschnitt:['Querschnitt','Die Fläche, die du siehst, wenn du quer durchschneidest.','Die Schnittfläche einer Gurkenscheibe.',{art:'der',pl:'die Querschnitte'}],
+  restvolumen:['Restvolumen','Das Volumen, das nach dem Abziehen übrig bleibt.','Der Platz für Popcorn neben dem Becher.',{art:'das',pl:'die Restvolumen'}]
 };
 
 /* ---------- Zeichnungen ---------- */
-const PS_NAVY='#16233a',PS_OR='#c2410c',PS_PE='#17607a',PS_GR='#1b7a47';
-const PS_FF='-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif';
-const PS_SVGW=(w,h,g,aria,maxw)=>`<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(aria)}" font-family="${PS_FF}" style="max-width:${maxw||w}px;width:100%;display:block;margin:0 auto">${g}</svg>`;
-const PS_BADGE=(x,y,n)=>`<circle cx="${x}" cy="${y}" r="15" fill="${PS_OR}" stroke="#fff" stroke-width="3"/><text x="${x}" y="${y+6}" text-anchor="middle" font-size="18" font-weight="800" fill="#fff">${n}</text>`;
-const PS_TXT=(x,y,t,o)=>{o=o||{};return `<text x="${x}" y="${y}" text-anchor="${o.a||'middle'}" font-size="${o.s||19}" font-weight="${o.w||700}" fill="${o.c||PS_NAVY}" stroke="#fff" stroke-width="5" paint-order="stroke">${t}</text>`};
-const PS_LN=(p,q,o)=>{o=o||{};return `<path d="M${p[0].toFixed(1)} ${p[1].toFixed(1)}L${q[0].toFixed(1)} ${q[1].toFixed(1)}" stroke="${o.c||PS_NAVY}" stroke-width="${o.dash?1.6:(o.w||2.5)}"${o.dash?` stroke-dasharray="${o.dash}"`:''} stroke-linecap="round"/>`};
-const PS_POLY=(pts,fill)=>`<path d="M${pts.map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')}Z" fill="${fill}" stroke="none"/>`;
-const PS_FIG=s=>`<div class="fig">${s}</div>`;
-/* Sockel als Raumbild (schräge Parallelprojektion). p: {a1,a2,h,d?}. o: {loch (Durchbruch zeigen), mass (Maße), num (Nummern für Zuordnung), maxw, aria} */
-function PS_STUMPF(p,o){o=o||{};
-  const a1=p.a1,a2=p.a2,h=p.h,s=(a1-a2)/2,k=Math.min(250/(1.45*a1),230/(h+0.28*a1)),ox=70,oy=34+k*(h+0.28*a1);
+const PC_NAVY='#16233a',PC_OR='#c2410c',PC_PE='#17607a',PC_GR='#1b7a47';
+const PC_FF='-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif';
+const PC_SVGW=(w,h,g,aria,maxw)=>`<svg viewBox="0 0 ${w.toFixed(0)} ${h.toFixed(0)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(aria)}" font-family="${PC_FF}" style="max-width:${maxw||w}px;width:100%;display:block;margin:0 auto">${g}</svg>`;
+const PC_TXT=(x,y,t,o)=>{o=o||{};return `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="${o.a||'middle'}" font-size="${o.s||19}" font-weight="${o.w||700}" fill="${o.c||PC_NAVY}" stroke="#fff" stroke-width="5" paint-order="stroke">${t}</text>`};
+const PC_LN=(p,q,o)=>{o=o||{};return `<path d="M${p[0].toFixed(1)} ${p[1].toFixed(1)}L${q[0].toFixed(1)} ${q[1].toFixed(1)}" stroke="${o.c||PC_NAVY}" stroke-width="${o.dash?1.6:(o.w||2.5)}"${o.dash?` stroke-dasharray="${o.dash}"`:''} stroke-linecap="round"/>`};
+const PC_POLY=(pts,fill,st)=>`<path d="M${pts.map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')}Z" fill="${fill}" stroke="${st||'none'}"/>`;
+const PC_FIG=s=>`<div class="fig">${s}</div>`;
+/* Box als Raumbild (schräge Parallelprojektion). p: {o (Seite oben), u (Seite unten), h, d (Schacht)}. o: {schacht, mass, maxw, aria} */
+function PC_BOX(p,o){o=o||{};
+  const W0=Math.max(p.o,p.u),su=(W0-p.u)/2,so=(W0-p.o)/2,h=p.h,k=Math.min(240/(1.45*W0),220/(h+0.28*W0)),ox=60,oy=34+k*(h+0.28*W0);
   const P=(x,y,z)=>[ox+k*(x+0.45*y),oy-k*(z+0.28*y)];
-  const B=[P(0,0,0),P(a1,0,0),P(a1,a1,0),P(0,a1,0)],T=[P(s,s,h),P(s+a2,s,h),P(s+a2,s+a2,h),P(s,s+a2,h)];
-  let g=PS_POLY([B[0],B[1],T[1],T[0]],'#eef2f7')+PS_POLY([B[1],B[2],T[2],T[1]],'#dde5ee')+PS_POLY(T,'#f7f9fc');
-  g+=PS_LN(B[2],B[3],{dash:'7 5'})+PS_LN(B[3],B[0],{dash:'7 5'})+PS_LN(B[3],T[3],{dash:'7 5'});
-  if(o.loch&&p.d){const c=(a1-p.d)/2,H=[P(c,c,h),P(c+p.d,c,h),P(c+p.d,c+p.d,h),P(c,c+p.d,h)],U=[P(c,c,0),P(c+p.d,c,0),P(c+p.d,c+p.d,0),P(c,c+p.d,0)];
-    for(let i=0;i<4;i++)g+=PS_LN(H[i],U[i],{dash:'6 4',c:PS_OR})+PS_LN(U[i],U[(i+1)%4],{dash:'6 4',c:PS_OR});
-    g+=PS_POLY(H,'#fff');for(let i=0;i<4;i++)g+=PS_LN(H[i],H[(i+1)%4],{c:PS_OR});}
-  [[B[0],B[1]],[B[1],B[2]],[B[0],T[0]],[B[1],T[1]],[B[2],T[2]],[T[0],T[1]],[T[1],T[2]],[T[2],T[3]],[T[3],T[0]]].forEach(e=>g+=PS_LN(e[0],e[1]));
-  const C0=P(a1/2,a1/2,0),C1=P(a1/2,a1/2,h);
-  if(o.mass||o.num){g+=`<path d="M${C0[0]} ${C0[1]}V${C1[1]}" stroke="${PS_PE}" stroke-width="1.6" stroke-dasharray="14 4 2 4"/>`;
-    g+=PS_TXT((B[0][0]+B[1][0])/2,B[0][1]+28,o.mass?`a₁ = ${a1}`:`${a1}`)+PS_TXT((T[3][0]+T[2][0])/2,T[3][1]-12,o.mass?`a₂ = ${a2}`:`${a2}`)+PS_TXT(C0[0]+10,(C0[1]+C1[1])/2+8,o.mass?`h = ${h}`:`${h}`,{a:'start'});
-    if(o.loch&&p.d)g+=PS_TXT(T[2][0]+12,T[2][1]+8,`Loch ${p.d} × ${p.d}`,{a:'start',s:17,c:PS_OR});}
-  if(o.num){const m1=(B[0][0]+B[1][0])/2,m4=[(B[1][0]+T[1][0])/2,(B[1][1]+T[1][1])/2];
-    g+=PS_BADGE(m1-46,B[0][1]+22,1)+PS_BADGE((T[3][0]+T[2][0])/2-44,T[3][1]-18,2)+PS_BADGE(C0[0]-22,(C0[1]+C1[1])/2,3)+PS_BADGE(m4[0]+24,m4[1]+4,4);}
-  const W=ox+k*1.45*a1+(o.loch&&o.mass?130:60),Hh=oy+48;
-  return PS_SVGW(W,Hh,g,o.aria||'Sockel als Raumbild',o.maxw||360)}
-/* Sockel von vorn (Trapez). o: {loch:'voll'|'halb'|'eng', z (Schnitthöhe), text (Beschriftung unten), k} */
-function PS_VORN(p,o){o=o||{};const k=o.k||2.2,a1=p.a1,a2=p.a2,h=p.h,ox=20,oy=20+k*h,X=x=>ox+k*x,Y=z=>oy-k*z;
-  let g=`<path d="M${X(0)} ${Y(0)}H${X(a1)}L${X((a1+a2)/2)} ${Y(h)}H${X((a1-a2)/2)}Z" fill="#eef2f7" stroke="${PS_NAVY}" stroke-width="2.5" stroke-linejoin="round"/>`;
-  const d=p.d||15,c=a1/2;
-  if(o.loch==='voll')g+=`<path d="M${X(c-d/2)} ${Y(0)}V${Y(h)}M${X(c+d/2)} ${Y(0)}V${Y(h)}" stroke="${PS_OR}" stroke-width="2" stroke-dasharray="7 5"/>`;
-  if(o.loch==='halb')g+=`<path d="M${X(c-d/2)} ${Y(h)}V${Y(h/2)}H${X(c+d/2)}V${Y(h)}" fill="none" stroke="${PS_OR}" stroke-width="2" stroke-dasharray="7 5"/>`;
-  if(o.loch==='eng')g+=`<path d="M${X(c-d*0.7)} ${Y(0)}L${X(c-d*0.3)} ${Y(h)}M${X(c+d*0.7)} ${Y(0)}L${X(c+d*0.3)} ${Y(h)}" stroke="${PS_OR}" stroke-width="2" stroke-dasharray="7 5"/>`;
-  if(o.z!=null)g+=`<path d="M${X(-6)} ${Y(o.z)}H${X(a1+6)}" stroke="${PS_PE}" stroke-width="3"/>`;
-  const W=ox*2+k*a1,Hh=oy+(o.text?34:14);
-  if(o.text)g+=`<text x="${W/2}" y="${oy+26}" text-anchor="middle" font-size="16" fill="${PS_NAVY}">${o.text}</text>`;
+  const B=[P(su,su,0),P(su+p.u,su,0),P(su+p.u,su+p.u,0),P(su,su+p.u,0)],T=[P(so,so,h),P(so+p.o,so,h),P(so+p.o,so+p.o,h),P(so,so+p.o,h)];
+  let g=PC_POLY([B[0],B[1],T[1],T[0]],'#fdf1e7')+PC_POLY([B[1],B[2],T[2],T[1]],'#f6dcc6')+PC_POLY(T,'#ffffff');
+  g+=PC_LN(B[2],B[3],{dash:'7 5'})+PC_LN(B[3],B[0],{dash:'7 5'})+PC_LN(B[3],T[3],{dash:'7 5'});
+  if(o.schacht&&p.d){const c=(W0-p.d)/2,H=[P(c,c,h),P(c+p.d,c,h),P(c+p.d,c+p.d,h),P(c,c+p.d,h)],U=[P(c,c,0),P(c+p.d,c,0),P(c+p.d,c+p.d,0),P(c,c+p.d,0)];
+    for(let i=0;i<4;i++)g+=PC_LN(H[i],U[i],{dash:'6 4',c:PC_OR})+PC_LN(U[i],U[(i+1)%4],{dash:'6 4',c:PC_OR});
+    g+=PC_POLY(H,'#fff');for(let i=0;i<4;i++)g+=PC_LN(H[i],H[(i+1)%4],{c:PC_OR});}
+  [[B[0],B[1]],[B[1],B[2]],[B[0],T[0]],[B[1],T[1]],[B[2],T[2]],[T[0],T[1]],[T[1],T[2]],[T[2],T[3]],[T[3],T[0]]].forEach(e=>g+=PC_LN(e[0],e[1]));
+  const xr=Math.max(T[2][0],B[2][0]);
+  if(o.mass){g+=PC_TXT((B[0][0]+B[1][0])/2,B[0][1]+28,`unten ${p.u} cm`)+PC_TXT((T[3][0]+T[2][0])/2,T[3][1]-12,`oben ${p.o} cm`)+PC_TXT(xr+10,(B[1][1]+T[2][1])/2+16,`h = ${p.h} cm`,{a:'start'});
+    if(o.schacht&&p.d)g+=PC_TXT(xr+10,T[2][1]+22,`Schacht ${p.d} × ${p.d}`,{a:'start',s:17,c:PC_OR});}
+  const W=xr+(o.mass?170:30),Hh=oy+(o.mass?44:16);
+  return PC_SVGW(W,Hh,g,o.aria||'Popcornbox als Raumbild',o.maxw||360)}
+/* Box von vorn (umgedrehtes Trapez). o: {loch:'voll'|'halb'|'schraeg', z (Schnitthöhe), text, k} */
+function PC_VORN(p,o){o=o||{};const k=o.k||8,W0=Math.max(p.o,p.u),h=p.h,ox=20,oy=20+k*h,X=x=>ox+k*x,Y=z=>oy-k*z;
+  let g=`<path d="M${X((W0-p.u)/2)} ${Y(0)}H${X((W0+p.u)/2)}L${X((W0+p.o)/2)} ${Y(h)}H${X((W0-p.o)/2)}Z" fill="#fdf1e7" stroke="${PC_NAVY}" stroke-width="2.5" stroke-linejoin="round"/>`;
+  const d=p.d||6,c=W0/2;
+  if(o.loch==='voll')g+=`<path d="M${X(c-d/2)} ${Y(0)}V${Y(h)}M${X(c+d/2)} ${Y(0)}V${Y(h)}" stroke="${PC_OR}" stroke-width="2.2" stroke-dasharray="7 5"/>`;
+  if(o.loch==='halb')g+=`<path d="M${X(c-d/2)} ${Y(h)}V${Y(h/2)}H${X(c+d/2)}V${Y(h)}" fill="none" stroke="${PC_OR}" stroke-width="2.2" stroke-dasharray="7 5"/>`;
+  if(o.loch==='schraeg')g+=`<path d="M${X(c-d*0.8)} ${Y(0)}L${X(c-d*0.4)} ${Y(h)}M${X(c+d*0.8)} ${Y(0)}L${X(c+d*0.4)} ${Y(h)}" stroke="${PC_OR}" stroke-width="2.2" stroke-dasharray="7 5"/>`;
+  if(o.z!=null)g+=`<path d="M${X(-1)} ${Y(o.z)}H${X(W0+1)}" stroke="${PC_PE}" stroke-width="3"/>`;
+  const W=ox*2+k*W0,Hh=oy+(o.text?34:14);
+  if(o.text)g+=`<text x="${W/2}" y="${oy+26}" text-anchor="middle" font-size="16" fill="${PC_NAVY}">${o.text}</text>`;
   return {g,W,Hh,X,Y}}
-const PS_VORNSVG=(p,o)=>{const r=PS_VORN(p,o);return PS_SVGW(r.W,r.Hh,r.g,(o&&o.aria)||'Sockel von vorn',(o&&o.maxw)||180)};
-/* Stahlsockel von oben: Quadrat a1, Quadrat a2 der oberen Fläche, Loch in der Mitte */
-function PS_DRAUF(p){const k=2.6,a=p.a1,o=20,X=x=>o+k*x,s=(p.a1-p.a2)/2,c=(p.a1-p.d)/2;
-  let g=`<rect x="${X(0)}" y="${X(0)}" width="${k*a}" height="${k*a}" fill="#eef2f7" stroke="${PS_NAVY}" stroke-width="2.5"/>`+
-   `<rect x="${X(s)}" y="${X(s)}" width="${k*p.a2}" height="${k*p.a2}" fill="#f7f9fc" stroke="${PS_NAVY}" stroke-width="2.5"/>`+
-   `<path d="M${X(0)} ${X(0)}L${X(s)} ${X(s)}M${X(a)} ${X(0)}L${X(s+p.a2)} ${X(s)}M${X(a)} ${X(a)}L${X(s+p.a2)} ${X(s+p.a2)}M${X(0)} ${X(a)}L${X(s)} ${X(s+p.a2)}" stroke="${PS_NAVY}" stroke-width="2"/>`+
-   `<rect x="${X(c)}" y="${X(c)}" width="${k*p.d}" height="${k*p.d}" fill="#fff" stroke="${PS_OR}" stroke-width="2.5"/>`;
-  g+=PS_TXT(X(a/2),X(a)+26,`${p.a1}`)+PS_TXT(X(a)+8,X(a/2)+7,`${p.a2} oben`,{a:'start',s:17})+PS_TXT(X(a/2),X(c)-8,`${p.d} × ${p.d}`,{s:16,c:PS_OR});
-  return PS_SVGW(X(a)+110,X(a)+40,g,'Stahlsockel von oben mit Loch in der Mitte',330)}
-function PS_COMIC(){const b=(e,t)=>`<div style="flex:1 1 150px;border:2px solid #16233a;border-radius:12px;padding:8px;background:#fff"><div style="font-size:32px;text-align:center">${e}</div><p style="margin:4px 0 0;font-size:15px">${t}</p></div>`;
-  return `<div style="display:flex;flex-wrap:wrap;gap:8px">${b('☎️🧑‍💼','<b>Bild 1:</b> Herr Kemper ruft in der Werkstatt an: „Was kostet das Material für meinen Sockel?“')}${b('👩‍🔧✏️','<b>Bild 2:</b> Lena skizziert einen Körper mit großer quadratischer Grundfläche, kleiner Deckfläche und einem Loch in der Mitte.')}${b('👨‍🔧🧮','<b>Bild 3:</b> Tarik rechnet: „Mittelwert der beiden Flächen mal Höhe, fertig!“')}${b('👩‍🔧🤔','<b>Bild 4:</b> Lena runzelt die Stirn: „Ist das genau?“')}</div>
-  <p class="tip" style="margin:6px 0 0">Firma Hollberg Messtechnik, Herr Kemper und alle Personen sind für den Unterricht erfunden.</p>`}
-const PS_FORM1=()=>KD('V_0=\\dfrac{h}{3}\\left(A_1+\\sqrt{A_1\\cdot A_2}+A_2\\right)')+`<p class="tip">Beim Quadrat: ${K('A=a^2')}. ${K('h')} ist die senkrechte Höhe. Probe: ${K('A_2\\cdot h\\le V_0\\le A_1\\cdot h')}</p>`;
-const PS_FORM2=()=>KD('V_\\text{rest}=V_0-A_D\\cdot h')+KD('m=\\rho\\cdot V_\\text{rest}')+'<p class="tip">1 cm³ = 1000 mm³. Die Dichte steht in g/cm³.</p>';
-const PS_DATEN=()=>`<table class="tb"><tr><td>untere Quadratseite</td><td class="n">60 mm</td></tr><tr><td>obere Quadratseite</td><td class="n">30 mm</td></tr><tr><td>Höhe</td><td class="n">80 mm</td></tr><tr><td>Loch in der Mitte, gerade von oben bis unten</td><td class="n">15 mm × 15 mm</td></tr><tr><td>Werkstoff</td><td class="n">Aluminium, ${K('\\rho=2{,}70')} g/cm³</td></tr></table>`;
-function DATA(){return `<h4 style="margin:4px 0">Sockel für Herrn Kemper</h4>${PS_DATEN()}
- ${levelOpen(1)?`<h4 style="margin:12px 0 4px">Volumen des Stumpfs</h4>${PS_FORM1()}`:''}
- ${levelOpen(4)?`<h4 style="margin:12px 0 4px">Loch und Masse</h4>${PS_FORM2()}`:''}
- <details class="given"><summary>💬 Comic nochmal ansehen</summary><div class="gb">${PS_COMIC()}</div></details>`}
-const BOSS1={name:'Frau Brandt',role:'Arbeitsvorbereitung',ava:'🧐'};
-const BOSS2={name:'Herr Dietrich',role:'Qualitätssicherung',ava:'🤨'};
+const PC_VORNSVG=(p,o)=>{const r=PC_VORN(p,o);return PC_SVGW(r.W,r.Hh,r.g,(o&&o.aria)||'Popcornbox von vorn',(o&&o.maxw)||180)};
+/* Chat mit dem KI-Chatbot (Einstieg) */
+function PC_CHAT(){const bub=(wer,t,bg,al)=>`<div style="display:flex;justify-content:${al};margin:6px 0"><div style="max-width:88%;background:${bg};border:1.5px solid #c9d3e0;border-radius:14px;padding:8px 11px;font-size:15px"><b>${wer}</b><br>${t}</div></div>`;
+  return `<div style="border:2px solid #16233a;border-radius:14px;padding:8px;background:#f7f9fc">
+   ${bub('👩‍🎓 Mia','Unsere Kombi-Box ist oben 20 cm × 20 cm groß und unten 12 cm × 12 cm. Sie ist 15 cm hoch. In der Mitte steckt ein gerader Schacht für den Becher, 6 cm × 6 cm, vom Boden bis zum Rand. Wie viel Popcorn passt hinein?','#fff4e8','flex-end')}
+   ${bub('🤖 KI-Chatbot',`Nimm den Mittelwert von Boden und Öffnung und multipliziere ihn mit der Höhe: ${K('(400+144):2\\cdot 15=4080')} cm³. Der Schacht nimmt ${K('6\\cdot 6\\cdot 15=540')} cm³ weg. Es passen also <b>genau 3540 cm³</b> Popcorn hinein, etwa 3,5 Liter.`,'#fff','flex-start')}</div>
+   <p class="tip" style="margin:6px 0 0">Mia, der Filmabend und die Maße der Box sind für den Unterricht erfunden. Die Pappe ist dünn, wir rechnen sie nicht mit.</p>`}
+const PC_FORM1=()=>KD('V_0=\\dfrac{h}{3}\\left(A_1+\\sqrt{A_1\\cdot A_2}+A_2\\right)')+`<p class="tip">Beim Quadrat: ${K('A=a^2')}. ${K('A_1')} ist die größere Fläche, ${K('h')} die senkrechte Höhe. Probe: ${K('A_2\\cdot h\\le V_0\\le A_1\\cdot h')}</p>`;
+const PC_FORM2=()=>KD('V_\\text{rest}=V_0-A_D\\cdot h')+KD('m=\\rho\\cdot V_\\text{rest}')+`<p class="tip">${K('1\\,\\text{L}=1000\\,\\text{cm}^3')}. Popcorn: ${K('\\rho=0{,}03')} g/cm³ (Mias Schätzwert: 1 L wiegt 30 g).</p>`;
+const PC_DATEN=()=>`<table class="tb"><tr><td>Öffnung oben</td><td class="n">20 cm × 20 cm</td></tr><tr><td>Boden unten</td><td class="n">12 cm × 12 cm</td></tr><tr><td>Höhe</td><td class="n">15 cm</td></tr><tr><td>gerader Schacht für den Becher, vom Boden bis zum Rand</td><td class="n">6 cm × 6 cm</td></tr><tr><td>lockeres Popcorn (Mias Schätzwert)</td><td class="n">1 L wiegt 30 g</td></tr></table>`;
+function DATA(){return `<h4 style="margin:4px 0">Die Kombi-Box</h4>${PC_DATEN()}
+ ${levelOpen(1)?`<h4 style="margin:12px 0 4px">Volumen der Box</h4>${PC_FORM1()}`:''}
+ ${levelOpen(2)?`<h4 style="margin:12px 0 4px">Schacht und Gewicht</h4>${PC_FORM2()}`:''}
+ <details class="given"><summary>💬 Chat nochmal ansehen</summary><div class="gb">${PC_CHAT()}</div></details>`}
+const PC_BOSS={name:'Frau Okafor',role:'Kasse des Filmabends',ava:'👩‍💼'};
 
 /* ---------- Simulation: Schnitt in verschiedenen Höhen ---------- */
 function simSchnitt(c,api){
-  let z=20;const seen={};const p=PS_S,AM=(p.a1*p.a1+p.a2*p.a2)/2;
+  const p=PC_K,AM=(p.o*p.o+p.u*p.u)/2;let z=0;const seen={};
   const fig=document.createElement('div');fig.className='fig';c.appendChild(fig);
   const ro=document.createElement('div');ro.className='readout';
-  const ck=checklist(['Ganz unten eingestellt (0 mm)','In der Mitte eingestellt (40 mm)','Ganz oben eingestellt (80 mm)']);const q2=document.createElement('div');
-  const draw=()=>{const a=p.a1-(p.a1-p.a2)*z/p.h,A=a*a,v=PS_VORN(p,{z,k:2.6}),k=2.6,cx=v.W+30+k*p.a1/2,cy=20+k*p.h/2,sm=Math.sqrt(AM);
-    const g=v.g+`<text x="${v.W/2}" y="${v.Hh+12}" text-anchor="middle" font-size="16" fill="${PS_NAVY}">von vorn</text>`+
-      `<rect x="${cx-k*a/2}" y="${cy-k*a/2}" width="${k*a}" height="${k*a}" fill="#d6ebf1" stroke="${PS_PE}" stroke-width="3"/>`+
-      `<rect x="${cx-k*sm/2}" y="${cy-k*sm/2}" width="${k*sm}" height="${k*sm}" fill="none" stroke="${PS_OR}" stroke-width="2.5" stroke-dasharray="8 5"/>`+
-      `<text x="${cx}" y="${v.Hh+12}" text-anchor="middle" font-size="16" fill="${PS_NAVY}">Schnittfläche</text>`;
-    fig.innerHTML=PS_SVGW(v.W+60+k*p.a1+10,v.Hh+24,g,'Sockel von vorn mit Schnittlinie und Schnittfläche','420');
-    ro.innerHTML=`<span>Schnitt ${fmt(z,0)} mm über dem Boden</span><span>Seite ${fmt(a,1)} mm</span><span>Fläche ${fmt(A,0)} mm²</span><span>Tariks Mittelwert ${fmt(AM,0)} mm²</span>`;
-    if(z===0)seen.u=1;if(z===40)seen.m=1;if(z===80)seen.o=1;ck.set(0,!!seen.u);ck.set(1,!!seen.m);ck.set(2,!!seen.o);
-    if(seen.u&&seen.m&&seen.o&&!q2.dataset.on){q2.dataset.on=1;mcqW(q2,{q:'Vergleiche die Fläche in der Mitte mit Tariks Mittelwert. Was folgt daraus?',o:[
-      {t:'Die Mitte ist kleiner, Tarik rechnet zu viel.',ok:1,fb:'Genau. In halber Höhe sind es 2025 mm², Tarik nimmt 2250 mm². Die Flächen werden nach oben schnell kleiner, sein Wert ist zu groß.'},
-      {t:'Die Mitte ist größer, Tarik rechnet zu wenig.',fb:'Lies die Anzeige in der Mitte noch einmal ab: 2025 mm² ist weniger als 2250 mm².'},
-      {t:'Beide Werte sind gleich, Tarik rechnet genau.',fb:'Die Seite ist in der Mitte genau der Mittelwert, 45 mm. Die Fläche aber nicht: 45² = 2025, nicht 2250.'},
-      {t:'Die Fläche bleibt gleich, die Höhe ist egal.',fb:'Schiebe den Regler noch einmal: Die blaue Fläche wird nach oben kleiner.'}]},api.solved,api.wrong)}};
-  const ctl=ctlRow({label:'Höhe des Schnitts',min:0,max:80,step:10,val:z,fmtV:v=>`${v} mm`,onChange:v=>{z=v;draw()}});
-  const lg=document.createElement('p');lg.className='tip';lg.innerHTML='Blau: Schnittfläche in dieser Höhe. Orange gestrichelt: Quadrat mit Tariks Mittelwert 2250 mm².';
+  const ck=checklist(['Ganz unten eingestellt (0 cm)','In der Mitte eingestellt (7,5 cm)','Ganz oben eingestellt (15 cm)']);const q2=document.createElement('div');
+  const draw=()=>{const a=p.u+(p.o-p.u)*z/p.h,A=a*a,k=8,v=PC_VORN(p,{z,k}),cx=v.W+30+k*p.o/2,cy=20+k*p.h/2,sm=Math.sqrt(AM);
+    const g=v.g+`<text x="${v.W/2}" y="${v.Hh+12}" text-anchor="middle" font-size="16" fill="${PC_NAVY}">von vorn</text>`+
+      `<rect x="${cx-k*a/2}" y="${cy-k*a/2}" width="${k*a}" height="${k*a}" fill="#d6ebf1" stroke="${PC_PE}" stroke-width="3"/>`+
+      `<rect x="${cx-k*sm/2}" y="${cy-k*sm/2}" width="${k*sm}" height="${k*sm}" fill="none" stroke="${PC_OR}" stroke-width="2.5" stroke-dasharray="8 5"/>`+
+      `<text x="${cx}" y="${v.Hh+12}" text-anchor="middle" font-size="16" fill="${PC_NAVY}">Schnittfläche</text>`;
+    fig.innerHTML=PC_SVGW(v.W+60+k*p.o+10,v.Hh+24,g,'Box von vorn mit Schnittlinie und Schnittfläche','420');
+    ro.innerHTML=`<span>Schnitt ${fmt(z,1)} cm über dem Boden</span><span>Seite ${fmt(a,1)} cm</span><span>Fläche ${fmt(A,0)} cm²</span><span>Mittelwert des Chatbots ${fmt(AM,0)} cm²</span>`;
+    if(z===0)seen.u=1;if(z===7.5)seen.m=1;if(z===15)seen.o=1;ck.set(0,!!seen.u);ck.set(1,!!seen.m);ck.set(2,!!seen.o);
+    if(seen.u&&seen.m&&seen.o&&!q2.dataset.on){q2.dataset.on=1;mcqW(q2,{q:'Vergleiche die Fläche in halber Höhe mit dem Mittelwert des Chatbots. Was folgt daraus?',o:[
+      {t:'Die Mitte ist kleiner, der Chatbot rechnet zu viel.',ok:1,fb:'Genau. In halber Höhe sind es 256 cm², der Chatbot nimmt 272 cm². Die Flächen wachsen nach oben immer schneller. Sein Wert ist zu groß.'},
+      {t:'Die Mitte ist größer, der Chatbot rechnet zu wenig.',fb:'Lies die Anzeige in der Mitte noch einmal ab: 256 cm² ist weniger als 272 cm².'},
+      {t:'Beide Werte sind gleich, der Chatbot rechnet genau.',fb:`Die Seite ist in der Mitte genau der Mittelwert, 16 cm. Die Fläche aber nicht: ${K('16\\cdot 16=256')}, nicht 272.`},
+      {t:'Die Fläche bleibt gleich, die Höhe ist hier egal.',fb:'Schiebe den Regler noch einmal: Die blaue Fläche wird nach oben größer.'}]},api.solved,api.wrong)}};
+  const ctl=ctlRow({label:'Höhe des Schnitts',min:0,max:15,step:2.5,val:z,fmtV:v=>`${fmt(v,1)} cm`,onChange:v=>{z=Math.round(v*10)/10;draw()}});
+  const lg=document.createElement('p');lg.className='tip';lg.innerHTML='Blau: Schnittfläche in dieser Höhe. Orange gestrichelt: Quadrat mit dem Mittelwert des Chatbots, 272 cm².';
   c.appendChild(lg);c.appendChild(ctl);c.appendChild(ro);c.appendChild(ck);c.appendChild(q2);draw();
-  api.setAuto(()=>{ctl.set(0);ctl.set(40);ctl.set(80)});
+  api.setAuto(()=>{ctl.set(15);ctl.set(7.5);ctl.set(0)});
 }
 
-/* ---------- Abschlussdokument: Werkstattkarte WK-06 ---------- */
-function wkDoc(){return `<div class="doc"><div class="stamp">WK-06</div><h4>Werkstattkarte WK-06: Materialrechnung Sockel</h4>${PS_FIG(PS_STUMPF(PS_S,{loch:1,mass:1,maxw:300}))}<dl>
-<dt>Bauteil</dt><dd>Sockel aus Aluminium, Quadratseiten 60 mm und 30 mm, Höhe 80 mm, Durchbruch 15 × 15 mm über die volle Höhe</dd>
-<dt>Vollvolumen</dt><dd>${K('V_0=\\tfrac{80}{3}\\cdot(3600+1800+900)=168\\,000')} mm³</dd>
-<dt>Durchbruch</dt><dd>${K('V_D=15^2\\cdot 80=18\\,000')} mm³</dd>
-<dt>Restvolumen</dt><dd>${K('V_\\text{rest}=150\\,000')} mm³ = 150 cm³</dd>
-<dt>Masse</dt><dd>${K('m=2{,}70\\cdot 150=405')} g</dd>
-<dt>Probe</dt><dd>${K('72\\,000<168\\,000<288\\,000')} mm³ ✓, Rest positiv und kleiner als ${K('V_0')} ✓<br>${esc(state.sim.probe||'—')}</dd>
-<dt>Erstellt von</dt><dd>${nm()} · Arbeitsvorbereitung · ${new Date().toLocaleDateString('de-DE')}</dd></dl></div>`}
-function wkText(){return ['Werkstattkarte WK-06: Materialrechnung Sockel','',
-'Bauteil: Sockel aus Aluminium, Quadratseiten 60 mm und 30 mm, Höhe 80 mm, Durchbruch 15 × 15 mm über die volle Höhe',
-'Vollvolumen: V0 = 80/3 · (3600 + 1800 + 900) = 168 000 mm³',
-'Durchbruch: VD = 15² · 80 = 18 000 mm³',
-'Restvolumen: 150 000 mm³ = 150 cm³','Masse: m = 2,70 · 150 = 405 g',
-'Probe: 72 000 < 168 000 < 288 000 mm³, Rest positiv und kleiner als V0. '+(state.sim.probe||''),'Erstellt von: '+(state.name||CONFIG.defaultName)].join('\n')}
+/* ---------- Handlungsprodukt: Faktencheck (letzte Gegner-Aufgabe) ---------- */
+function PC_DOC(){const r=(state.sim&&state.sim.richtig)?esc(state.sim.richtig):'<i>dein Satz aus der Aufgabe „Richtig ist …“</i>';
+ return `<div class="doc"><div class="stamp">geprüft</div><h4>Faktencheck: Die Popcornbox</h4>${PC_FIG(PC_BOX(PC_K,{schacht:1,maxw:260}))}<dl>
+<dt>Behauptung</dt><dd>„In die Kombi-Box passen genau 3540 cm³ Popcorn.“ (KI-Chatbot)</dd>
+<dt>Urteil</dt><dd><b>stimmt nicht</b></dd>
+<dt>Beleg</dt><dd>${K('V_0=\\tfrac{15}{3}\\cdot(400+240+144)=3920')} cm³, ${K('V_\\text{rest}=3920-540=3380')} cm³. Der Mittelwert der Flächen ergibt 4080 cm³, also 160 cm³ zu viel.</dd>
+<dt>Richtig ist</dt><dd>${r}</dd>
+<dt>So habe ich geprüft</dt><dd>Mit der Formel für den Pyramidenstumpf gerechnet und den Schacht abgezogen. Mit dem Schnitt in halber Höhe begründet, warum der Mittelwert zu groß ist.</dd>
+<dt>Geprüft von</dt><dd>${nm()} · Orga-Team Filmabend · ${new Date().toLocaleDateString('de-DE')}</dd></dl></div>`}
 
 /* ---------- Aufwärmen (Vorwochen, aus den Abrufkarten des Lerncoachs) ---------- */
 const AUFWAERMEN=[
- {woche:1,q:'Rechne 4500 mm³ in cm³ um.',o:[
-   {t:'450 cm³',fb:'Das ist der Faktor 10. Beim Volumen ist der Faktor 1000.'},
-   {t:'4,5 cm³',ok:1,fb:'Genau: 1 cm³ = 1000 mm³, also 4500 : 1000 = 4,5. Diese Umrechnung brauchst du heute für die Masse.'},
-   {t:'45 cm³',fb:'Das ist der Faktor 100, der gilt für Flächen. Beim Volumen ist er 1000.'},
-   {t:'4 500 000 cm³',fb:'Von mm³ nach cm³ wird die Zahl kleiner. Du musst teilen.'}]},
  {woche:2,q:'Wie groß ist das Volumen eines Quaders mit 40 mm × 25 mm × 10 mm?',o:[
-   {t:'100 000 mm³',fb:'Eine Null zu viel: 40 · 25 = 1000, mal 10 ergibt 10 000.'},
-   {t:'1000 mm³',fb:'Da fehlt ein Faktor: 40 · 25 = 1000, das noch mal 10.'},
-   {t:'2300 mm³',fb:'So entsteht keine Volumenformel. Rechne Länge mal Breite mal Höhe.'},
-   {t:'10 000 mm³',ok:1,fb:'Richtig: 40 · 25 · 10 = 10 000 mm³ = 10 cm³. Mit Quadern prüfst du heute dein Ergebnis.'}]},
+   {t:'75 mm³',fb:'Das ist die Summe der Kanten. Das Volumen ist das Produkt.'},
+   {t:'10 000 mm³',ok:1,fb:`Genau: ${K('40\\cdot 25\\cdot 10=10\\,000')} mm³. Heute steckt so ein Kasten in der Probe.`},
+   {t:'1000 mm³',fb:`Hier fehlt ein Faktor: ${K('40\\cdot 25=1000')}, dann noch mal 10.`},
+   {t:'100 000 mm³',fb:`Eine Null zu viel. ${K('40\\cdot 25\\cdot 10=10\\,000')}.`}]},
+ {woche:1,q:`Ein Aluminiumquader hat ${K('V=20')} cm³ und ${K('\\rho=2{,}70')} g/cm³. Wie groß ist seine Masse?`,o:[
+   {t:'7,4 g',fb:`Das ist ${K('V')} geteilt durch ${K('\\rho')}. Die Masse ist ${K('\\rho')} mal ${K('V')}.`},
+   {t:'5,4 g',fb:`Da ist ein Komma verrutscht. ${K('2{,}70\\cdot 20=54')}.`},
+   {t:'54 g',ok:1,fb:`Richtig: ${K('m=\\rho\\cdot V=2{,}70\\cdot 20\\,\\text{g}=54\\,\\text{g}')}. Heute rechnest du so das Gewicht von Popcorn aus.`},
+   {t:'540 g',fb:`Ein Faktor 10 zu viel. ${K('2{,}70\\cdot 20=54')}.`}]},
  {woche:3,q:'Laut Rechnung ist ein Stahlteil nach dem Bohren schwerer geworden. Was prüfst du zuerst?',o:[
-   {t:'das Vorzeichen beim Abziehen',ok:1,fb:'Genau. Bohren entfernt Material: Rest = Grundkörper minus Bohrung. Das Teil muss leichter werden.'},
-   {t:'die Dichte von Stahl',fb:'Die Dichte ändert sich beim Bohren nicht. Der Fehler steckt in der Rechnung.'},
-   {t:'den Maßstab der Zeichnung',fb:'Maßzahlen sind immer reale Maße. Prüfe zuerst, ob abgezogen wurde.'},
-   {t:'die Waage in der Werkstatt',fb:'Erst die Rechnung prüfen: Wurde die Bohrung addiert statt abgezogen?'}]}
+   {t:'das Vorzeichen beim Abziehen',ok:1,fb:'Genau. Ein Loch nimmt Material weg. Heute ziehst du einen Schacht ab.'},
+   {t:'die Dichte des Stahls',fb:'Die Dichte ändert sich beim Bohren nicht. Das Restteil muss leichter sein.'},
+   {t:'den Maßstab der Zeichnung',fb:'Maßzahlen sind reale Maße. Der Fehler liegt in der Rechnung.'},
+   {t:'die Waage in der Werkstatt',fb:'Erst die Rechnung prüfen: Bohren entfernt Material.'}]}
 ];
 
-/* ---------- Plan im Einstieg: Mini-Skizzen und Bild der fertigen Werkstattkarte ---------- */
-const PS_SK1=()=>SKIZZE(`<path d="M20 75h80l-20-55H40z"/>`,{aria:'Sockel von vorn'});
-const PS_SK2=()=>SKIZZE(`<path d="M20 75h80l-20-55H40z"/><path d="M45 75V20h30v55" stroke="#17607a"/><path d="M14 75V20h92v55" stroke="#c2410c" stroke-dasharray="5 4"/>`,{aria:'Sockel zwischen kleinem und großem Rechteck'});
-const PS_SK3=()=>SKIZZE(`<path d="M20 75h80l-20-55H40z"/><path d="M54 20v55M66 20v55" stroke="#c2410c"/>`,{aria:'Sockel mit geradem Loch'});
-const PS_SK4=()=>SKIZZE(`<path d="M60 18v52M40 78h40M60 70l-10 8M60 70l10 8M24 26h72"/><path d="M24 26l-10 22h20zM96 26l-10 22h20z"/><path d="M48 52l8 8 16-16" stroke="#1b7a47" stroke-width="4"/>`,{aria:'Waage mit Haken'});
-const PS_PRODUKT=()=>SKIZZE.blatt(`<text x="36" y="15" font-size="6.5" font-weight="700" fill="#132033" stroke="none">Werkstattkarte</text>
-  <path d="M40 44h30l-7-20H47z" stroke-width="1.5"/><path d="M53 24v20M57 24v20" stroke="#c2410c" stroke-width="1.2"/><text x="72" y="40" font-size="6" fill="#132033" stroke="none">405 g</text>`,{zeilen:3,aria:'Werkstattkarte mit Sockel, Rechnung und Masse'});
+/* ---------- Trainingsraum: Zufallsaufgaben je Verfahren (Generatoren, geprüft in test_sim.js) ---------- */
+const TR_R=(x,n)=>Math.round(x*Math.pow(10,n))/Math.pow(10,n);
+const TR_F=(ans,tol,L)=>L.filter(t=>Number.isFinite(t[0])&&Math.abs(t[0]-ans)>Math.max(tol*3,.05));
+const TR_BOX=['Popcornbox','Eisbecher-Box','Pommesschale','Geschenkbox'];
+const TR_VERFAHREN=[
+ {id:'stumpf',name:'Volumen des Stumpfs',gen:()=>{
+   const a1=ZZ(10,24),a2=ZZ(5,a1-3),h=ZW([6,9,12,15,18,21]),A1=a1*a1,A2=a2*a2,V=PC_V(a1,a2,h),t=ZW(TR_BOX);
+   return {type:'calc',text:`Eine ${t} ist oben ${a1} cm × ${a1} cm groß und unten ${a2} cm × ${a2} cm. Sie ist ${h} cm hoch. ${OP('Berechne')} zuerst die beiden Flächen. ${OP('Berechne')} dann das Volumen ${K('V_0')} in cm³.`,rows:[
+     {pre:K('A_1='),ans:A1,tol:0,u:'cm²',traps:TR_F(A1,0,[[2*a1,'Das ist 2 · Seite. Die Fläche ist Seite mal Seite.'],[4*a1,'Das ist der Umfang. Gesucht ist die Fläche.']])},
+     {pre:K('A_2='),ans:A2,tol:0,u:'cm²',traps:TR_F(A2,0,[[2*a2,'Das ist 2 · Seite. Die Fläche ist Seite mal Seite.'],[a1*a2,'Das mischt oben und unten. Die untere Fläche ist Seite mal Seite.']])},
+     {pre:K('V_0='),ans:V,tol:.5,u:'cm³',traps:TR_F(V,.5,[[3*V,'Hier fehlt das Teilen durch 3.'],[PC_MW(a1,a2,h),'Das ist Mittelwert mal Höhe. Diese Abkürzung ergibt zu viel.'],[h/3*(A1+A2),'Hier fehlt die Wurzel in der Klammer.'],[TR_R(h/3*(A1+A2+Math.sqrt(A1+A2)),1),'Unter die Wurzel gehört das Produkt, nicht die Summe.']])}]}}},
+ {id:'grenzen',name:'Grenzen und Abkürzung',gen:()=>{
+   const a1=ZZ(10,24),a2=ZZ(5,a1-3),h=ZW([6,9,12,15,18,21]),A1=a1*a1,A2=a2*a2,M=PC_MW(a1,a2,h),t=ZW(TR_BOX);
+   return {type:'calc',text:`Eine ${t} ist oben ${a1} cm × ${a1} cm groß, unten ${a2} cm × ${a2} cm und ${h} cm hoch. ${OP('Berechne')} die ${T('untergrenze')} und die ${T('obergrenze')} für das Volumen. ${OP('Berechne')} dann den Wert der Abkürzung „Mittelwert der Flächen mal Höhe“.`,rows:[
+     {pre:'Untergrenze '+K('A_2\\cdot h='),ans:A2*h,tol:0,u:'cm³',traps:TR_F(A2*h,0,[[A1*h,'Das ist der breite Kasten. Die Untergrenze ist der schmale.'],[A2*h/3,'Einen Kasten teilst du nicht durch 3.']])},
+     {pre:'Obergrenze '+K('A_1\\cdot h='),ans:A1*h,tol:0,u:'cm³',traps:TR_F(A1*h,0,[[A2*h,'Das ist der schmale Kasten. Die Obergrenze ist der breite.'],[A1*h/3,'Einen Kasten teilst du nicht durch 3.']])},
+     {pre:'Mittelwert mal Höhe:',ans:M,tol:.5,u:'cm³',traps:TR_F(M,.5,[[PC_V(a1,a2,h),'Das ist das richtige Volumen. Gefragt ist der Wert der Abkürzung.'],[(A1+A2)*h,'Teile die Summe der Flächen noch durch 2.']])}]}}},
+ {id:'rest',name:'Schacht abziehen und Gewicht',gen:()=>{
+   const a1=ZZ(12,24),a2=ZZ(8,a1-3),h=ZW([9,12,15,18]),d=ZZ(2,a2-4),V0=PC_V(a1,a2,h),VD=d*d*h,R=V0-VD,m=TR_R(PC_RHO*R,1);
+   return {type:'calc',text:`Eine Popcornbox hat ${K('V_0='+fmt(V0,0).replace(/\s/g,'\\,'))} cm³ und ist ${h} cm hoch. In der Mitte steckt ein gerader Schacht ${d} cm × ${d} cm vom Boden bis zum Rand. Popcorn hat ${K('\\rho=0{,}03')} g/cm³. ${OP('Berechne')} zuerst das Volumen des Schachts. ${OP('Berechne')} dann das ${T('restvolumen')}. ${OP('Berechne')} zuletzt das Gewicht des Popcorns. Runde auf eine Nachkommastelle.`,rows:[
+     {pre:K('V_D='),ans:VD,tol:0,u:'cm³',traps:TR_F(VD,0,[[TR_R(VD/3,1),'Der Schacht ist überall gleich breit. Du teilst ihn nicht durch 3.'],[d*h,'Das ist Seite mal Höhe. Nimm die Fläche.'],[d*d,'Das ist nur die Fläche. Multipliziere mit der Höhe.']])},
+     {pre:K('V_\\text{rest}='),ans:R,tol:.5,u:'cm³',traps:TR_F(R,.5,[[V0+VD,'Der Schacht nimmt Platz weg. Ziehe ihn ab.'],[TR_R(V0-VD/3,1),'Hier ist der Schacht durch 3 geteilt.']])},
+     {pre:K('m='),ans:m,tol:.1,u:'g',traps:TR_F(m,.1,[[TR_R(PC_RHO*V0,1),'Das ist das Gewicht ohne Schacht. Nimm das Restvolumen.'],[TR_R(R/PC_RHO,1),'Das ist Volumen geteilt durch Dichte. Rechne Dichte mal Volumen.']])}]}}},
+ {id:'abzug',name:'Darf man einfach abziehen?',gen:()=>{
+   const d=ZW([4,5,6,8]),h=ZW([12,15,18]),F=[
+     [`Ein gerader Schacht ${d} cm × ${d} cm geht vom Boden bis zum Rand, ${h} cm hoch.`,1,'Gleicher Querschnitt über die volle Höhe: Der Abzug stimmt genau.'],
+     [`Ein runder Schacht mit ${d} cm Durchmesser geht gerade vom Boden bis zum Rand.`,1,'Auch ein Kreis bleibt überall gleich. Dann gilt Fläche mal Höhe genau.'],
+     [`Ein Schacht ${d} cm × ${d} cm reicht von oben nur bis zur halben Höhe.`,0,'Der Schacht ist nur halb so lang wie h. Fläche mal ganze Höhe zieht zu viel ab.'],
+     [`Ein Schacht ist unten ${d+2} cm breit und oben nur ${d} cm.`,0,`Der Querschnitt ändert sich mit der Höhe. Es gibt keinen festen Querschnitt ${K('A_D')}.`]],
+     f=ZW(F),O=[{t:'Ja, der Abzug stimmt genau.',ok:f[1]===1},{t:'Nein, der Abzug stimmt so nicht.',ok:f[1]===0},{t:'Ja, aber nur durch 3 geteilt.'},{t:'Nein, einen Schacht zieht man nie ab.'}];
+   return {type:'mcq',q:`${f[0]} ${OP('Entscheide')}: Darf man das Volumen als Fläche mal Höhe abziehen?`,o:O.map(o=>o.ok?{t:o.t,ok:1,fb:'Richtig. '+f[2]}:{t:o.t,fb:o.t.includes('3')?'Ein Schacht ist kein Stumpf. Durch 3 teilt man nur beim Stumpf.':o.t.includes('nie')?'Ein Schacht nimmt Platz weg. Du ziehst ihn ab.':f[2]})}}}
+];
+
+/* ---------- Exit-Ticket: am Anfang des Übens, ohne Hilfen, Antworten ins Heft ---------- */
+const EXIT={frage:'Warum ergibt der Mittelwert von Boden und Öffnung mal Höhe zu viel? Wann darfst du einen Schacht einfach als Fläche mal Höhe abziehen?',minuten:7,aufgaben:[
+ {kurz:'Volumen und Probe',training:'Volumen des Stumpfs',
+  text:`Eine Popcornbox ist oben 12 cm × 12 cm groß, unten 6 cm × 6 cm und 15 cm hoch. ${OP('Berechne')} das Volumen mit Rechnung. ${OP('Prüfe')} dein Ergebnis dann mit ${T('untergrenze')} und ${T('obergrenze')}.`,
+  loesung:`${K('A_1=144')} cm², ${K('A_2=36')} cm², ${K('\\sqrt{144\\cdot 36}=72')} cm². ${K('V_0=\\tfrac{15}{3}\\cdot(144+72+36)=5\\cdot 252=1260')} cm³. Probe: ${K('540<1260<2160')} cm³.`},
+ {kurz:'Schacht und Gewicht',training:'Schacht abziehen und Gewicht',
+  text:`Dieselbe Box hat einen geraden Schacht 4 cm × 4 cm vom Boden bis zum Rand. ${OP('Berechne')} das ${T('restvolumen')} mit Rechnung. ${OP('Berechne')} dann das Gewicht mit ${K('\\rho=0{,}03')} g/cm³. Runde auf eine Nachkommastelle.`,
+  loesung:`${K('V_D=16\\cdot 15=240')} cm³, ${K('V_\\text{rest}=1260-240=1020')} cm³, ${K('m=0{,}03\\cdot 1020\\approx 30{,}6')} g.`},
+ {kurz:'Abkürzung beurteilen',training:'Grenzen und Abkürzung',
+  text:`Ein Chatbot rechnet für diese Box ohne Schacht ${K('(144+36):2\\cdot 15=1350')} cm³. ${OP('Beurteile')} die Antwort in zwei Sätzen. Nutze dafür die Fläche in halber Höhe.`,
+  loesung:'Die Antwort ist 90 cm³ zu groß, richtig sind 1260 cm³. In halber Höhe ist die Seite 9 cm, die Fläche also 81 cm². Der Mittelwert der Flächen ist mit 90 cm² größer, weil die Flächen nach oben immer schneller wachsen.'}
+]};
+
+/* ---------- Plan im Einstieg: Mini-Skizzen und Bild des Faktenchecks ---------- */
+const PC_SK1=()=>SKIZZE(`<path d="M20 20h80l-20 55H40z"/>`,{aria:'Box von vorn, oben breiter als unten'});
+const PC_SK2=()=>SKIZZE(`<path d="M20 20h80l-20 55H40z"/><path d="M40 20v55h40V20" stroke="#17607a"/><path d="M16 20v55h88V20" stroke="#c2410c" stroke-dasharray="5 4"/>`,{aria:'Box zwischen schmalem und breitem Kasten'});
+const PC_SK3=()=>SKIZZE(`<path d="M20 20h80l-20 55H40z"/><path d="M54 20v55M66 20v55" stroke="#c2410c"/>`,{aria:'Box mit geradem Schacht'});
+const PC_SK4=()=>SKIZZE(`<rect x="28" y="22" width="64" height="46" rx="8"/><path d="M44 46l10 10 22-22" stroke="#1b7a47" stroke-width="5"/>`,{aria:'Stempel mit Haken'});
+const PC_PRODUKT=()=>SKIZZE.blatt(`<text x="36" y="15" font-size="7" font-weight="700" fill="#132033" stroke="none">Faktencheck</text>
+  <path d="M38 22h22l-5 16H43z" stroke-width="1.5"/><path d="M47.5 22v16M50.5 22v16" stroke="#c2410c" stroke-width="1.2"/>
+  <rect x="66" y="20" width="18" height="10" rx="2" stroke="#c2410c" stroke-width="1.5"/><path d="M69 25h12" stroke="#c2410c" stroke-width="1.5"/>
+  <text x="38" y="50" font-size="6.5" fill="#132033" stroke="none">3380 cm³</text>`,{zeilen:2,aria:'Faktencheck mit Box, Stempel und Zahl'});
 
 /* ---------- Etappen ---------- */
-const H1='Stunde 1 · 45 min',H2='Stunde 2 · 45 min';
+const H1='Stunde 1 · 45 min';
 const LEVELS=[
 /* ===== 0 Einstieg ===== */
-{title:'Einstieg: Der Anruf von Herrn Kemper',tag:'Einstieg',sub:'Wer sind wir? Was ist das Ziel? Wie erreichen wir es?',badge:'🧭 Auftrag geklärt',num:'💬',hour:H1,short:'Einstieg',steps:[
- {type:'info',html:()=>`${PS_COMIC()}<div class="task"><b>Dein Auftrag:</b> Schau dir die vier Bilder an. Welche Flächen und welche Höhe braucht ihr? Ergibt Tariks Abkürzung zu viel oder zu wenig Material? Stimme gleich ab. Danach klärt ihr gemeinsam im Plenum: <b>Wer sind wir? Was ist das Ziel?</b> Dann plant ihr, <b>wie ihr es erreicht</b>. Den Comic findest du jederzeit unter 📂.</div>`},
- {type:'vote',id:'m1',phase:'vor',title:'Abstimmung',q:'Tarik sagt: „Mittelwert der beiden Flächen mal Höhe ergibt genau das Material.“ Stimmt das?'},
+{title:'Einstieg: Die Antwort des Chatbots',tag:'Einstieg',sub:'Wer sind wir? Was ist das Ziel? Wie erreichen wir es?',badge:'🧭 Auftrag geklärt',num:'💬',hour:H1,short:'Einstieg',steps:[
+ {type:'info',html:()=>`<p style="margin:0 0 6px">Die Klasse plant einen Filmabend in der Aula. Das Popcorn kommt in Kombi-Boxen mit einem Schacht für den Becher. Mia fragt einen KI-Chatbot, wie viel hineinpasst.</p>${PC_CHAT()}
+   <div class="task"><b>Leitfrage:</b> Stimmt die Antwort des Chatbots?<br><b>Dein Auftrag:</b> Lies den Chat. Stimme dann ab. Danach klärt ihr gemeinsam in der Klasse: <b>Wer sind wir? Was ist das Ziel?</b> Den Chat findest du jederzeit unter 📂.</div>`},
+ {type:'vote',id:'bot',phase:'vor',title:'Abstimmung vorher',q:'Der Chatbot sagt: „In die Kombi-Box passen genau 3540 cm³ Popcorn.“ Stimmt das?'},
  {type:'kette',title:'Frage 3: Wie erreichen wir das Ziel?',
-  ziel:'Die Werkstattkarte für den Sockel schreiben',bild:()=>PS_PRODUKT(),
-  schritte:[{t:'Volumen des Sockels ausrechnen',fig:PS_SK1,fach:'Pyramidenstumpf',level:1},
-            {t:'Mit zwei Quadern vergleichen',fig:PS_SK2,fach:'Unter- und Obergrenze',level:[2,3]},
-            {t:'Loch vom Volumen abziehen',fig:PS_SK3,fach:'Durchbruch, Restvolumen',level:4},
-            {t:'Gewicht des Sockels ausrechnen',fig:PS_SK4,fach:'Masse',level:[5,6]}],
-  warum:['Erst das volle Volumen, dann kann man etwas abziehen und prüfen.','Der Vergleich mit zwei Quadern zeigt, ob das volle Volumen stimmt, bevor weitergerechnet wird.','Die Masse hängt am Material, das nach dem Loch übrig bleibt.','Erst mit der Masse kann die Werkstatt den Preis nennen.'],
-  hints:['Schau auf das Bild der Werkstattkarte. Was steht ganz unten?','Abziehen kann man erst, wenn das volle Volumen bekannt ist.','Ganz am Anfang steht das Volumen des vollen Sockels.']},
- {type:'info',html:()=>person(`<p>Danke, ${nm()}! Mit eurem Plan bekommt Herr Kemper eine Zahl, auf die er sich verlassen kann. Hier ist euer Fahrplan. Unterwegs prüfen zwei Kollegen eure Ergebnisse. Überzeugt sie!</p>`)+
+  ziel:'Den Faktencheck zur Antwort schreiben',bild:()=>PC_PRODUKT(),
+  schritte:[{t:'Volumen der Box ausrechnen',fig:PC_SK1,fach:'Pyramidenstumpf',level:1},
+            {t:'Mit zwei Kästen vergleichen',fig:PC_SK2,fach:'Unter- und Obergrenze',level:1},
+            {t:'Schacht vom Volumen abziehen',fig:PC_SK3,fach:'Durchbruch, Restvolumen',level:[2,3]},
+            {t:'Antwort prüfen und urteilen',fig:PC_SK4,fach:'Faktencheck',level:4}],
+  warum:['Erst mit dem vollen Volumen kann man vergleichen und etwas abziehen.','Die zwei Kästen zeigen, ob das Volumen stimmen kann. Der Schnitt in der Mitte zeigt, warum der Mittelwert zu viel ist.','Erst ohne den Schacht weiß man, wie viel Popcorn wirklich hineinpasst.','Ein Urteil braucht die richtige Zahl als Beleg.'],
+  hints:['Schau auf das Bild des Faktenchecks. Was steht ganz unten?','Abziehen kann man erst, wenn das volle Volumen feststeht.','Ganz am Anfang steht das Volumen der ganzen Box.']},
+ {type:'info',html:()=>person(`<p>Danke, ${nm()}! Wir prüfen die Antwort gründlich. Am Ende liest Frau Okafor von der Kasse unseren Faktencheck. Sie kauft danach das Popcorn ein. Überzeugt sie!</p>`)+
    `<div class="mission" style="margin-top:6px"><h3>🧭 Unser Auftrag</h3><dl><dt>Wer?</dt><dd>${CONFIG.board.wer}</dd><dt>Ziel?</dt><dd>${CONFIG.board.ziel}</dd><dt>Wie?</dt><dd>${CONFIG.board.wie}</dd></dl></div>
-   <div class="task"><b>Stunde 1:</b> Level 1 Das volle Volumen → Level 2 Die Probe → ⚔️ Volumencheck → Level 3 Das Loch<br><b>Stunde 2:</b> 🤝 Partneraufgabe → ⚔️ Materialabnahme → 🏁 Kundengespräch → 🎯 Quiz</div>
-   <div class="merke"><b>🎖 Dein Rang:</b> Du startest als <b>Praktikant</b>. Jeder überzeugte Prüfer bringt dich eine Stufe höher: Volumenrechner → Materialplaner → Kalkulationsprofi.</div>`}
+   <div class="task"><b>Fahrplan:</b> Level 1 Das Volumen der Box → Level 2 Der Schacht → 🤝 Party-Eimer → ⚔️ Kasse mit Faktencheck → 🎯 Quiz. Freiwillig danach: 🏋️ Trainingsraum</div>
+   <div class="merke spiel"><b>🎖 Dein Rang:</b> Du startest als <b>Praktikant</b>. Überzeugst du die Kasse, wirst du <b>Faktenprüfer</b>.</div>`}
 ]},
-/* ===== 1 Level 1: Das volle Volumen ===== */
-{title:'Level 1: Das volle Volumen',blatt:'1',tag:'Lernabschnitt 1',sub:'Pyramidenstumpf, Flächen und Höhe',badge:'🧱 Volumenprofi',num:1,hour:H1,short:'Pyramidenstumpf',
- ichkann:['Ich kann sagen, welche Flächen und welche Höhe ich für das Volumen eines Sockels brauche, der oben schmaler ist.','Ich kann das Volumen so eines Sockels ausrechnen.'],ik:[0,0],
+/* ===== 1 Level 1: Das Volumen der Box ===== */
+{title:'Level 1: Das Volumen der Box',blatt:'1',tag:'Lernabschnitt 1',sub:'Pyramidenstumpf, Grenzen, Mittelwert',badge:'🍿 Volumenprofi',num:1,hour:H1,short:'Pyramidenstumpf',
+ ichkann:['Ich kann ausrechnen, wie viel in eine Box passt, die oben breiter ist als unten.','Ich kann mein Ergebnis mit einem schmalen und einem breiten Kasten prüfen.','Ich kann erklären, warum der Mittelwert von Boden und Öffnung mal Höhe zu viel ergibt.'],ik:[0,2,3],
  steps:[
- {type:'info',html:()=>person(`<p>Hallo ${nm()}! Lenas Sockel ist ein ${T('pyramidenstumpf')}: eine Pyramide, deren Spitze gerade abgeschnitten ist. Unten und oben liegt je ein Quadrat. Beide liegen parallel. Es sind ${T('aehnlich')}: gleiche Form, alle Seiten im gleichen Verhältnis kürzer.</p><p>Für das Volumen brauchst du die große Fläche ${K('A_1')}, die kleine Fläche ${K('A_2')} und die ${T('hoehe')} ${K('h')}. Du misst sie gerade zwischen den Flächen, nicht an der schrägen Kante.</p>`)+
-   `${PS_FIG(PS_STUMPF(PS_S,{mass:1,aria:'Sockel mit den Seiten 60 und 30 und der Höhe 80'}))}${PS_FORM1()}<div class="task"><b>Ziel dieses Levels:</b> Du rechnest das Volumen des vollen Sockels aus.</div>`,
-  einfach:{html:()=>person(`<p>Hallo ${nm()}! Der Sockel ist unten breit und oben schmal. So ein Körper heißt ${T('pyramidenstumpf')}. Unten und oben ist je ein Quadrat. Beide haben die gleiche Form. Sie heißen ${T('aehnlich')}.</p><p>Du brauchst drei Zahlen: die große Fläche ${K('A_1')}, die kleine Fläche ${K('A_2')} und die ${T('hoehe')} ${K('h')}. Die Höhe misst du gerade nach oben.</p>`)+`${PS_FIG(PS_STUMPF(PS_S,{mass:1}))}${PS_FORM1()}`},
-  profi:{html:()=>person(`<p>Der Sockel ist ein ${T('pyramidenstumpf')} zwischen zwei parallelen, ${T('aehnlich','ähnlichen Flächen')} ${K('A_1')} und ${K('A_2')}. Maßgeblich ist die ${T('hoehe')} ${K('h')}, also der Abstand der beiden Ebenen, nicht die Länge der Seitenkante.</p>`)+`${PS_FIG(PS_STUMPF(PS_S,{mass:1}))}${PS_FORM1()}`}},
- {type:'place',wechsel:'Skizze → Formel',title:'Maße in die Formel',text:`${OP('Ordne zu')}: Welcher Eintrag gehört zu welcher Nummer am Sockel?`,svg:()=>PS_STUMPF(PS_S,{num:1,aria:'Sockel mit Nummern 1 bis 4'}),
-  slots:['A₁ = 60² mm²','A₂ = 30² mm²','h = 80 mm','schräge Kante, nicht h'],labels:['A₁ = 60² mm²','A₂ = 30² mm²','h = 80 mm','schräge Kante, nicht h','A₂ = 60 · 30 mm²'],
-  fb:{'A₁ = 60² mm²':'Die große Fläche liegt unten. Nummer 1 sitzt an ihrer Kante mit 60 mm.','A₂ = 30² mm²':'Die kleine Fläche liegt oben, Nummer 2.','h = 80 mm':'Die Höhe misst du gerade in der Mitte, Nummer 3.','schräge Kante, nicht h':'Die schräge Kante ist länger als die Höhe. Sie ist Nummer 4 und gehört nicht in die Formel.','A₂ = 60 · 30 mm²':'Die obere Fläche ist ein Quadrat mit 30 mm Seite, also 30 · 30. 60 · 30 mischt oben und unten.'},
-  okfb:'Jetzt weißt du, was in die Formel kommt.',wb:{w:['aehnlich','hoehe'],s:['Nummer … ist …, weil …']},
-  hints:['Unten ist die große Fläche, oben die kleine.','Beim Quadrat ist die Fläche Seite mal Seite.','Die Höhe steht senkrecht in der Mitte, die schräge Kante läuft außen.']},
- {type:'beispiel',title:'So rechnet Tarik',wer:'Tarik (Fertigung)',text:`Tarik übt an einem kleineren ${T('pyramidenstumpf')}: Quadratseiten 40 mm und 20 mm, ${K('h=30')} mm.`,
-  zeilen:[`${K('A_1=40^2=1600\\,\\text{mm}^2,\\; A_2=20^2=400\\,\\text{mm}^2')}`,`${K('\\sqrt{A_1\\cdot A_2}=\\sqrt{640\\,000}=800\\,\\text{mm}^2')}`,`${K('V_0=\\tfrac{30}{3}\\cdot(1600+800+400)=10\\cdot 2800=28\\,000\\,\\text{mm}^3')}`],
-  frage:{zeile:1,q:'Warum stimmt Zeile 2?',o:[{t:'Unter der Wurzel steht das Produkt 1600 · 400.',ok:1,fb:'Richtig: 1600 · 400 = 640 000, die Wurzel daraus ist 800.'},
-    {t:'Unter der Wurzel steht die Summe 1600 + 400.',fb:'Die Wurzel aus der Summe wäre etwa 44,7. In der Formel steht das Produkt.'},
-    {t:'Es ist der Mittelwert von 1600 und 400.',fb:'Der Mittelwert wäre 1000. Das ist Tariks Abkürzung, nicht die Formel.'},
-    {t:'Man rechnet 1600 · 400 und teilt durch 2.',fb:'Das ergibt 320 000. In der Formel steht die Wurzel aus dem Produkt.'}]},
-  okfb:'Jetzt rechnest du das Volumen des Sockels selbst.',
-  hints:['Sieh in die Formel: Was steht unter der Wurzel?','Zwischen A₁ und A₂ steht ein Malpunkt.','1600 · 400 = 640 000, die Wurzel daraus ist 800.']},
- {type:'calc',title:'Das Volumen des Sockels',text:`${OP('Berechne')} das Volumen des vollen Sockels: erst die beiden Flächen, dann das Wurzelglied, dann ${K('V_0')}.`,
-  einfach:{text:`${OP('Berechne')} in vier Schritten: große Fläche, kleine Fläche, Wurzel aus dem Produkt, Volumen.`},
-  profi:{text:`${OP('Berechne')} ${K('V_0=\\tfrac{h}{3}\\left(A_1+\\sqrt{A_1A_2}+A_2\\right)')} für den ${T('pyramidenstumpf')} mit ${K('a_1=60')} mm, ${K('a_2=30')} mm und ${K('h=80')} mm.`},
-  data:()=>`<p>Quadratseiten 60 mm und 30 mm, Höhe 80 mm</p>${PS_FORM1()}`,
-  rows:[{pre:K('A_1='),ans:3600,tol:0,u:'mm²',traps:[[120,'Das ist 2 · 60. Die Fläche ist 60 · 60.'],[240,'Das ist der Umfang. Gesucht ist die Fläche 60 · 60.']]},
-        {pre:K('A_2='),ans:900,tol:0,u:'mm²',traps:[[60,'Das ist 2 · 30. Die Fläche ist 30 · 30.'],[1800,'Das ist 60 · 30. Die obere Fläche ist 30 · 30.']]},
-        {pre:K('\\sqrt{A_1\\cdot A_2}='),ans:1800,tol:0,u:'mm²',traps:[[67.08,'Das ist die Wurzel aus der Summe. Unter die Wurzel gehört das Produkt.'],[2250,'Das ist der Mittelwert der Flächen. Unter die Wurzel gehört das Produkt.'],[3240000,'Das ist das Produkt ohne Wurzel. Zieh noch die Wurzel.']]},
-        {pre:K('V_0='),ans:168000,tol:1,u:'mm³',traps:[[504000,'Hier fehlt das Teilen durch 3.'],[180000,'Das ist Tariks Abkürzung: Mittelwert mal Höhe.'],[120000,'Hier fehlt das Wurzelglied 1800 in der Klammer.']]}],
-  after:`${K('V_0=\\tfrac{80}{3}\\cdot(3600+1800+900)=\\tfrac{80}{3}\\cdot 6300=168\\,000')} mm³ ${K('=168')} cm³.`,
-  hints:['Fläche eines Quadrats: Seite mal Seite.','Unter die Wurzel kommt A₁ mal A₂.','Klammer zusammenzählen, dann mal 80 und durch 3.'],
-  twin:{type:'calc',title:'Zwilling: Der hohe Sockel',text:`${OP('Berechne')} das Volumen eines Stumpfs mit den Quadratseiten 45 mm und 15 mm und ${K('h=90')} mm.`,
-   rows:[{pre:K('\\sqrt{A_1\\cdot A_2}='),ans:675,tol:0,u:'mm²',traps:[[47.43,'Das ist die Wurzel aus der Summe. Unter die Wurzel gehört das Produkt.'],[1125,'Das ist der Mittelwert der Flächen.']]},
-         {pre:K('V_0='),ans:87750,tol:1,u:'mm³',traps:[[263250,'Hier fehlt das Teilen durch 3.'],[101250,'Das ist Mittelwert mal Höhe.']]}],
-   after:`${K('A_1=2025,\\;A_2=225,\\;V_0=30\\cdot 2925=87\\,750')} mm³.`}},
- {type:'akte',titel:'Der Moskauer Papyrus',zeit:'um 1850 v. Chr.',wer:'Schreiber im alten Ägypten',
-  rows:[['Was?','Eine Sammlung von Rechenaufgaben auf Papyrus. Heute liegt sie in einem Museum in Moskau.'],['Aufgabe 14','Ein Pyramidenstumpf mit quadratischer Grundfläche: unten Seite 4, oben Seite 2, Höhe 6. Gesucht ist das Volumen.'],['Ergebnis im Papyrus','56'],['Warum spannend?','Die Rechnung im Papyrus folgt denselben Schritten wie unsere Formel, schon vor fast 4000 Jahren.']],
-  fakten:['Moskauer mathematischer Papyrus, Ägypten','Datierung um 1850 v. Chr.','Aufgabe 14: quadratischer Pyramidenstumpf, untere Seite 4, obere Seite 2, Höhe 6','Ergebnis im Papyrus: 56','Aufbewahrung heute in Moskau'],
-  q:'Rechne mit unserer Formel nach. Welches Volumen ergibt sich für die Seiten 4 und 2 und die Höhe 6?',o:[
-   {t:'56',ok:1,fb:'Genau: 6 : 3 · (16 + 8 + 4) = 2 · 28 = 56. Die Ägypter lagen richtig.'},
-   {t:'60',fb:'Das ist Mittelwert mal Höhe: (16 + 4) : 2 · 6. Im nächsten Level siehst du, warum das zu viel ist.'},
-   {t:'40',fb:'Hier fehlt das Wurzelglied: √(16 · 4) = 8 gehört in die Klammer.'},
-   {t:'168',fb:'Hier fehlt das Teilen durch 3.'}],
-  hints:['Flächen: 4 · 4 und 2 · 2.','Wurzel aus 16 · 4 = 64.','6 : 3 = 2, dann mal (16 + 8 + 4).']}
+ {type:'info',html:()=>person(`<p>Hallo ${nm()}! Unsere Box ist ein ${T('pyramidenstumpf')}: eine Pyramide, deren Spitze gerade abgeschnitten ist. Die Box steht dabei auf dem Kopf. Oben und unten liegt je ein Quadrat. Beide sind parallel und ${T('aehnlich')}: gleiche Form, nur verschieden groß.</p><p>Für das Volumen brauchst du die große Fläche ${K('A_1')}, die kleine Fläche ${K('A_2')} und die ${T('hoehe')} ${K('h')}.</p>`)+
+   `${PC_FIG(PC_BOX(PC_K,{mass:1,aria:'Box oben 20 cm, unten 12 cm, 15 cm hoch'}))}${PC_FORM1()}<div class="merke"><b>Merke: Probe mit zwei Kästen</b><p style="margin:2px 0 0">Der schmale Kasten ${K('A_2\\cdot h')} passt ganz in die Box. Er ist die ${T('untergrenze')}. Der breite Kasten ${K('A_1\\cdot h')} umschließt die Box. Er ist die ${T('obergrenze')}. Das Volumen liegt dazwischen.</p></div>`,
+  einfach:{html:()=>person(`<p>Hallo ${nm()}! Die Box ist oben breit und unten schmal. So ein Körper heißt ${T('pyramidenstumpf')}. Oben und unten ist je ein Quadrat. Beide haben die gleiche Form. Sie heißen ${T('aehnlich')}.</p><p>Du brauchst drei Zahlen: die große Fläche ${K('A_1')}, die kleine Fläche ${K('A_2')} und die ${T('hoehe')} ${K('h')}.</p>`)+`${PC_FIG(PC_BOX(PC_K,{mass:1}))}${PC_FORM1()}<div class="merke"><b>Merke:</b> Ein schmaler Kasten passt hinein, das ist die ${T('untergrenze')}. Ein breiter Kasten passt drumherum, das ist die ${T('obergrenze')}.</div>`},
+  profi:{html:()=>person(`<p>Die Box ist ein auf der kleinen Fläche stehender ${T('pyramidenstumpf')} zwischen zwei parallelen, ${T('aehnlich','ähnlichen Flächen')} ${K('A_1')} und ${K('A_2')}. Maßgeblich ist die ${T('hoehe')} ${K('h')}. Die Prismen über ${K('A_2')} und ${K('A_1')} liefern ${T('untergrenze')} und ${T('obergrenze')}.</p>`)+`${PC_FIG(PC_BOX(PC_K,{mass:1}))}${PC_FORM1()}`}},
+ {type:'sim',title:'Schnitt in verschiedenen Höhen',text:`${OP('Untersuche')} die Box. Schiebe den Schnitt nach unten, in die Mitte und nach oben. Vergleiche die blaue Schnittfläche mit dem Mittelwert des Chatbots.`,run:simSchnitt,
+  solution:'Unten ist die Fläche 144 cm², oben 400 cm². In halber Höhe ist die Seite 16 cm und die Fläche 256 cm². Der Mittelwert 272 cm² ist größer, die Abkürzung ergibt zu viel.',
+  einfach:{text:`${OP('Untersuche')} die Box. Stelle den Regler auf 0 cm, 7,5 cm und 15 cm. Vergleiche die blaue Fläche mit dem orangen Quadrat.`},
+  hints:['Stelle den Regler nacheinander auf 0 cm, 7,5 cm und 15 cm.','In der Mitte ist die Seite 16 cm. Wie groß ist dann die Fläche?',`${K('16\\cdot 16=256')}. Vergleiche mit 272.`]},
+ {type:'beispiel',title:'So rechnet Mia',wer:'Mia (Orga-Team)',text:`Mia übt an einer kleinen Box. Sie ist oben 10 cm × 10 cm groß, unten 5 cm × 5 cm und ${K('h=12')} cm hoch.`,
+  zeilen:[`${K('A_1=10^2=100\\,\\text{cm}^2,\\; A_2=5^2=25\\,\\text{cm}^2')}`,`${K('\\sqrt{A_1\\cdot A_2}=\\sqrt{2500}=50\\,\\text{cm}^2')}`,`${K('V_0=\\tfrac{12}{3}\\cdot(100+50+25)=4\\cdot 175=700\\,\\text{cm}^3')}`],
+  frage:{zeile:1,q:'Warum stimmt Zeile 2?',o:[{t:'Unter der Wurzel steht das Produkt 100 · 25.',ok:1,fb:`Richtig: ${K('100\\cdot 25=2500')}, die Wurzel daraus ist 50.`},
+    {t:'Unter der Wurzel steht die Summe 100 + 25.',fb:'Die Wurzel aus der Summe wäre etwa 11,2. In der Formel steht das Produkt.'},
+    {t:'Es ist der Mittelwert von 100 und 25.',fb:'Der Mittelwert wäre 62,5. Das ist die Abkürzung des Chatbots, nicht die Formel.'},
+    {t:'Man rechnet 10 · 5 und nimmt das mal 2.',fb:'Das ergibt 100. Die Wurzel aus 100 · 25 ist 50.'}]},
+  okfb:'Jetzt rechnest du das Volumen der Kombi-Box selbst.',
+  hints:['Sieh in die Formel: Was steht unter der Wurzel?',`Zwischen ${K('A_1')} und ${K('A_2')} steht ein Malpunkt.`,`${K('100\\cdot 25=2500')}, die Wurzel daraus ist 50.`]},
+ {type:'calc',blatt:'P1',title:'Das Volumen der Kombi-Box',text:`${OP('Berechne')} das Volumen der Kombi-Box ohne Schacht. Berechne zuerst die beiden Flächen. Berechne dann die Wurzel und zuletzt ${K('V_0')}.`,
+  einfach:{text:`${OP('Berechne')} in vier Schritten: große Fläche oben, kleine Fläche unten, Wurzel aus dem Produkt, Volumen.`},
+  profi:{text:`${OP('Berechne')} ${K('V_0=\\tfrac{h}{3}\\left(A_1+\\sqrt{A_1A_2}+A_2\\right)')} für den ${T('pyramidenstumpf')} mit ${K('a_1=20')} cm, ${K('a_2=12')} cm und ${K('h=15')} cm.`},
+  data:()=>`<p>oben 20 cm × 20 cm, unten 12 cm × 12 cm, Höhe 15 cm</p>${PC_FORM1()}`,
+  rows:[{pre:K('A_1='),ans:400,tol:0,u:'cm²',traps:[[40,'Das ist 2 · 20. Die Fläche ist 20 · 20.'],[80,'Das ist der Umfang. Gesucht ist die Fläche 20 · 20.'],[144,`Das ist die untere Fläche. ${K('A_1')} ist die große Fläche oben.`]]},
+        {pre:K('A_2='),ans:144,tol:0,u:'cm²',traps:[[24,'Das ist 2 · 12. Die Fläche ist 12 · 12.'],[240,'Das ist 20 · 12. Die untere Fläche ist 12 · 12.']]},
+        {pre:K('\\sqrt{A_1\\cdot A_2}='),ans:240,tol:0,u:'cm²',traps:[[23.32,'Das ist die Wurzel aus der Summe. Unter die Wurzel gehört das Produkt.'],[272,'Das ist der Mittelwert der Flächen. Unter die Wurzel gehört das Produkt.'],[57600,'Das ist das Produkt ohne Wurzel. Ziehe noch die Wurzel.']]},
+        {pre:K('V_0='),ans:3920,tol:1,u:'cm³',traps:[[11760,'Hier fehlt das Teilen durch 3.'],[4080,'Das ist die Abkürzung des Chatbots: Mittelwert mal Höhe.'],[2720,'Hier fehlt die Wurzel 240 in der Klammer.']]}],
+  after:`${K('V_0=\\tfrac{15}{3}\\cdot(400+240+144)=5\\cdot 784=3920')} cm³. Probe: ${K('2160<3920<6000')} ✓. Der Chatbot hat mit 4080 cm³ zu viel.`,
+  wb:{w:['pyramidenstumpf','hoehe'],s:['Die große Fläche ist …, weil …']},
+  hints:['Fläche eines Quadrats: Seite mal Seite.',`Unter die Wurzel kommt ${K('A_1')} mal ${K('A_2')}.`,'Klammer zusammenzählen, dann mal 15 und durch 3.'],
+  twin:{type:'calc',title:'Zwilling: Die Nacho-Box',text:`Eine Box ist oben 18 cm × 18 cm groß, unten 10 cm × 10 cm und 12 cm hoch. ${OP('Berechne')} ihr Volumen.`,
+   rows:[{pre:K('\\sqrt{A_1\\cdot A_2}='),ans:180,tol:0,u:'cm²',traps:[[20.88,'Das ist die Wurzel aus der Summe. Unter die Wurzel gehört das Produkt.'],[212,'Das ist der Mittelwert der Flächen.']]},
+         {pre:K('V_0='),ans:2416,tol:1,u:'cm³',traps:[[7248,'Hier fehlt das Teilen durch 3.'],[2544,'Das ist Mittelwert mal Höhe.']]}],
+   after:`${K('A_1=324,\\;A_2=100,\\;V_0=4\\cdot 604=2416')} cm³.`}}
 ]},
-/* ===== 2 Level 2: Die Probe ===== */
-{title:'Level 2: Die Probe mit zwei Quadern',blatt:'1',tag:'Lernabschnitt 1',sub:'Unter- und Obergrenze, Tariks Abkürzung',badge:'📐 Prüfprofi',num:2,hour:H1,short:'Grenzen',
- ichkann:['Ich kann mein Ergebnis mit einem kleinen und einem großen Quader prüfen.','Ich kann erklären, warum der Mittelwert der beiden Flächen mal Höhe zu viel ergibt.'],ik:[2,3],
- halt:{frage:'Tariks Abkürzung liegt beim Sockel etwa 7 % zu hoch. Wann darf die Werkstatt so schätzen, und wann nicht?',
-   impulse:['Was kostet zu viel bestelltes Material, was zu wenig?','Wird der Fehler größer oder kleiner, wenn beide Flächen fast gleich groß sind?','Wofür reicht eine Schätzung, wofür braucht ihr den genauen Wert?'],
-   starters:['Ich finde,','Eine Schätzung reicht, wenn','Den genauen Wert brauchen wir, weil'],
-   bonus:{type:'mcq',title:'Bonus: Zwei gleiche Flächen',q:'Bei einem Quader sind die untere und die obere Fläche gleich groß. Was ergibt Tariks Abkürzung dort?',o:[
-     {t:'genau das Volumen',ok:1,fb:'Genau. Bei gleichen Flächen ist der Mittelwert die Fläche selbst, und A · h ist das Volumen des Quaders.'},
-     {t:'etwas zu viel',fb:'Zu viel kommt nur heraus, wenn die Flächen nach oben kleiner werden. Hier bleiben sie gleich.'},
-     {t:'etwas zu wenig',fb:'Bei gleichen Flächen gibt es keinen Unterschied zwischen Mitte und Mittelwert.'},
-     {t:'ein Drittel davon',fb:'Ein Drittel gehört zur Spitze einer Pyramide. Ein Quader ist A · h.'}],
-     hints:['Was ist der Mittelwert von zwei gleichen Zahlen?','Das Volumen eines Quaders ist Grundfläche mal Höhe.','Mittelwert mal Höhe ist hier genau A · h.']}},
+/* ===== 2 Level 2: Der Schacht ===== */
+{title:'Level 2: Der Schacht für den Becher',blatt:'1',tag:'Lernabschnitt 1',sub:'Durchbruch, Restvolumen, Gewicht',badge:'🥤 Schachtprofi',num:2,hour:H1,short:'Durchbruch',
+ ichkann:['Ich kann einen geraden Schacht, der durch die ganze Box geht, vom Volumen abziehen.','Ich kann sagen, wann dieser einfache Abzug genau stimmt.'],ik:[1,1],
  steps:[
- {type:'info',html:()=>person(`<p>168 000 mm³, sagt deine Rechnung. Aber stimmt sie? Ein kleiner Quader mit der oberen Fläche passt ganz in den Sockel. Er ist die ${T('untergrenze')}: ${K('A_2\\cdot h')}. Ein großer Quader mit der unteren Fläche umschließt den Sockel. Er ist die ${T('obergrenze')}: ${K('A_1\\cdot h')}. Das Volumen muss dazwischen liegen.</p><p>Und Tariks Abkürzung? Das untersuchst du gleich am Schnitt.</p>`)+
-   `${PS_FIG(PS_SVGW(220,220,(()=>{const v=PS_VORN(PS_S,{k:2.2});return v.g+`<rect x="${v.X(15)}" y="${v.Y(80)}" width="${2.2*30}" height="${2.2*80}" fill="none" stroke="${PS_PE}" stroke-width="3"/><rect x="${v.X(0)}" y="${v.Y(80)}" width="${2.2*60}" height="${2.2*80}" fill="none" stroke="${PS_OR}" stroke-width="2.5" stroke-dasharray="8 5"/>`})(),'Sockel von vorn zwischen kleinem und großem Quader',220))}`+
-   `<div class="task"><b>Ziel dieses Levels:</b> Du prüfst das Volumen mit zwei Quadern und findest heraus, ob Tarik zu viel oder zu wenig rechnet.</div>`,
-  einfach:{html:()=>person(`<p>Prüfe dein Ergebnis mit zwei Quadern. Der kleine Quader passt ganz hinein. Er ist die ${T('untergrenze')}. Der große Quader passt ganz um den Sockel herum. Er ist die ${T('obergrenze')}. Das Volumen liegt dazwischen.</p>`)}},
- {type:'sim',title:'Schnitt in verschiedenen Höhen',text:`${OP('Untersuche')}: Schiebe den Schnitt nach unten, in die Mitte und nach oben. Vergleiche die blaue Schnittfläche mit Tariks Mittelwert.`,run:simSchnitt,solution:'In halber Höhe ist die Seite 45 mm und die Fläche 2025 mm². Tariks Mittelwert 2250 mm² ist größer, seine Abkürzung ergibt zu viel.',
-  einfach:{text:`${OP('Untersuche')}: Stell den Regler auf 0, auf 40 und auf 80. Ist das blaue Quadrat in der Mitte größer oder kleiner als das orange?`},
-  hints:['Stell den Regler nacheinander auf 0, 40 und 80 mm.','In der Mitte ist die Seite 45 mm. Wie groß ist dann die Fläche?','Vergleiche 45 · 45 mit 2250.']},
- {type:'calc',title:'Grenzen und Tariks Wert',text:`${OP('Berechne')} für den Sockel die ${T('untergrenze')}, die ${T('obergrenze')} und Tariks Abkürzung.`,
-  einfach:{text:`${OP('Berechne')} den kleinen Quader (oben mal Höhe), den großen Quader (unten mal Höhe) und Tariks Wert (Mittelwert mal Höhe).`},
-  profi:{text:`${OP('Berechne')} ${K('A_2h')}, ${K('A_1h')} und ${K('\\tfrac{A_1+A_2}{2}\\,h')} und ordne ${K('V_0=168\\,000')} mm³ ein.`},
-  data:()=>`<p>${K('A_1=3600')} mm², ${K('A_2=900')} mm², ${K('h=80')} mm</p>`,
-  rows:[{pre:K('A_2\\cdot h='),ans:72000,tol:1,u:'mm³',traps:[[24000,'Beim Quader wird nicht durch 3 geteilt.'],[2400,'Das ist 30 · 80. Nimm die Fläche 900 mm².']]},
-        {pre:K('A_1\\cdot h='),ans:288000,tol:1,u:'mm³',traps:[[96000,'Beim Quader wird nicht durch 3 geteilt.'],[4800,'Das ist 60 · 80. Nimm die Fläche 3600 mm².']]},
-        {pre:K('\\tfrac{A_1+A_2}{2}\\cdot h='),ans:180000,tol:1,u:'mm³',traps:[[360000,'Hier fehlt das Halbieren: Mittelwert heißt durch 2.'],[60000,'Hier wurde zusätzlich durch 3 geteilt.']]}],
-  after:`${K('72\\,000<168\\,000<288\\,000')}: Das Volumen besteht die Probe. Tarik rechnet ${K('180\\,000-168\\,000=12\\,000')} mm³ zu viel.`,
-  hints:['Quader: Fläche mal Höhe, ohne durch 3.','Unten 3600, oben 900, Höhe 80.','Mittelwert: (3600 + 900) : 2 = 2250.'],
-  twin:{type:'calc',title:'Zwilling: Tariks Übungsstumpf',text:`${OP('Berechne')} die Grenzen und Tariks Wert für den Stumpf mit 40 mm und 20 mm, ${K('h=30')} mm (Volumen 28 000 mm³).`,
-   rows:[{pre:K('A_2\\cdot h='),ans:12000,tol:1,u:'mm³',traps:[[4000,'Beim Quader wird nicht durch 3 geteilt.']]},
-         {pre:K('A_1\\cdot h='),ans:48000,tol:1,u:'mm³',traps:[[16000,'Beim Quader wird nicht durch 3 geteilt.']]},
-         {pre:K('\\tfrac{A_1+A_2}{2}\\cdot h='),ans:30000,tol:1,u:'mm³',traps:[[60000,'Mittelwert heißt durch 2.']]}],
-   after:`${K('12\\,000<28\\,000<48\\,000')}, Tarik rechnet 2000 mm³ zu viel.`}}
-]},
-/* ===== 3 Gegner 1: Der Volumencheck ===== */
-{title:'Gegner 1: Der Volumencheck',tag:'Aufgabenblock 1',sub:'Volumen, Probe, ähnliche Flächen',badge:'🛡️ Volumen geprüft',hour:H1,short:'Volumencheck',rankUp:'Volumenrechner',
- boss:{name:'Frau Brandt',role:'Arbeitsvorbereitung: „Eine Zahl ohne Probe bestelle ich nicht!“',ava:'🧐',bar:'Zweifel',win:'Frau Brandt ist überzeugt!'},
- steps:[
- {type:'info',html:()=>person(`<p>Ich habe schon Material zurückgeschickt, weil jemand falsch gerechnet hat. Drei Aufgaben. Überzeugt mich!</p>`,BOSS1)+
-   `<div class="merke"><b>So funktioniert ein Gegner:</b> Jede gelöste Aufgabe senkt ihre Zweifel. Du wählst selbst, womit du anfängst. Beim ersten Versuch gibt es bis zu 15 ⭐ pro Aufgabe, nach Fehlern weniger. Hilfen sind immer frei und kosten keine Sterne. Die letzte Hilfe 🔁 Rückblick zeigt dir die passende Aufgabe aus dem Level. Die Daten stehen unter „📂 Gegebene Werte“. Im Shop gibt es Quiz-Joker (50:50 für 10 ⭐, +15 s für 5 ⭐) und Knobel-Aufgaben (15 ⭐).</div>`},
- {type:'calc',blatt:'G1',title:'Der zweite Sockel',text:`Ein zweiter Sockel hat die Quadratseiten 50 mm und 20 mm und ${K('h=60')} mm. ${OP('Berechne')} sein Volumen.`,
-  data:()=>PS_FORM1(),
-  rows:[{pre:K('A_1='),ans:2500,tol:0,u:'mm²',traps:[[100,'Das ist 2 · 50. Die Fläche ist 50 · 50.']]},
-        {pre:K('A_2='),ans:400,tol:0,u:'mm²',traps:[[40,'Das ist 2 · 20. Die Fläche ist 20 · 20.']]},
-        {pre:K('\\sqrt{A_1\\cdot A_2}='),ans:1000,tol:0,u:'mm²',traps:[[53.85,'Das ist die Wurzel aus der Summe.'],[1450,'Das ist der Mittelwert der Flächen.']]},
-        {pre:K('V_0='),ans:78000,tol:1,u:'mm³',traps:[[234000,'Hier fehlt das Teilen durch 3.'],[87000,'Das ist Mittelwert mal Höhe.'],[58000,'Hier fehlt das Wurzelglied in der Klammer.']]}],
-  after:`${K('V_0=20\\cdot(2500+1000+400)=78\\,000')} mm³. Probe: ${K('24\\,000<78\\,000<150\\,000')} ✓`,
-  einfach:{text:`${OP('Berechne')} das Volumen des zweiten Sockels: Seiten 50 mm und 20 mm, Höhe 60 mm. Erst die Flächen, dann die Wurzel, dann das Volumen.`},
-  hints:['Flächen: 50 · 50 und 20 · 20.','Wurzel aus 2500 · 400.','60 : 3 = 20, dann mal die Klammer.'],recap:[1,3],
-  twin:{type:'calc',title:'Zwilling: Der breite Sockel',text:`${OP('Berechne')} das Volumen eines Stumpfs mit den Quadratseiten 70 mm und 35 mm und ${K('h=60')} mm.`,
-   rows:[{pre:K('V_0='),ans:171500,tol:1,u:'mm³',traps:[[514500,'Hier fehlt das Teilen durch 3.'],[183750,'Das ist Mittelwert mal Höhe.']]}],
-   after:`${K('A_1=4900,\\;A_2=1225,\\;\\sqrt{A_1A_2}=2450,\\;V_0=20\\cdot 8575=171\\,500')} mm³.`}},
- {type:'mcq',title:'Jonas meldet ein Volumen',text:`Jonas meldet für den zweiten Sockel (50 mm, 20 mm, ${K('h=60')} mm) ein Volumen von 234 000 mm³.`,q:'Was zeigt die Probe mit den beiden Quadern?',o:[
-   {t:'Zu groß: Es liegt über 150 000 mm³.',ok:1,fb:'Genau. Der große Quader hat nur 2500 · 60 = 150 000 mm³. Jonas hat das Teilen durch 3 vergessen.'},
-   {t:'Passt: Es liegt über 24 000 mm³.',fb:'Über der Untergrenze reicht nicht. Das Volumen muss auch unter dem großen Quader liegen.'},
-   {t:'Zu klein: Es liegt unter 250 000 mm³.',fb:'250 000 ist keine der Grenzen. Der große Quader hat 2500 · 60 = 150 000 mm³.'},
-   {t:'Passt: Mehr Material ist sicherer.',fb:'Mehr als der große Quader kann der Sockel nicht haben. Die Zahl ist falsch, nicht sicher.'}],
-  wb:{w:['untergrenze','obergrenze'],s:['Das Volumen liegt über …, deshalb …']},
-  hints:['Rechne beide Quader aus: oben mal Höhe und unten mal Höhe.','Der große Quader: 2500 · 60.','Liegt 234 000 zwischen 24 000 und 150 000?'],recap:[2,2]},
- {type:'pick',title:'Welche Körper sind Stümpfe?',text:`${OP('Wähle')} alle Körper aus, die ${T('pyramidenstumpf','Pyramidenstümpfe')} sind. Achte darauf, ob die Flächen ${T('aehnlich','ähnlich')} sind und ob sie parallel liegen.`,
-  items:[{e:'🟫',t:'unten Quadrat 60 mm, oben Quadrat 30 mm, parallel',ok:1},
-         {e:'🟧',t:'unten Rechteck 60 × 40, oben 30 × 20, parallel',ok:1},
-         {e:'🟨',t:'unten Quadrat 60 mm, oben Rechteck 60 × 30',fb:'Nicht ähnlich: Eine Seite bleibt 60, die andere halbiert sich. Die Form ändert sich.'},
-         {e:'🟪',t:'unten Quadrat 60 mm, oben ein Kreis Ø30',fb:'Quadrat und Kreis haben nicht dieselbe Form.'},
-         {e:'🟦',t:'unten Quadrat 60 mm, oben Quadrat 30 mm, schräg',fb:'Die obere Fläche muss parallel zur unteren liegen, sonst gilt die Formel nicht.'}],
-  okfb:'Genau: Beide Stümpfe haben parallele Flächen mit gleicher Form. Beim Rechteck sind beide Seiten halb so lang.',
-  wb:{w:['pyramidenstumpf','aehnlich'],s:['Die Flächen sind ähnlich, weil …']},
-  hints:['Prüfe zwei Dinge: gleiche Form und parallel.','Gleiche Form heißt: alle Seiten im gleichen Verhältnis kürzer.','Es sind zwei Körper.'],recap:[1,1]},
- {type:'mcq',bonus:1,art:'gegenfrage',title:'Was ändert sich, wenn …?',q:'Was passiert mit dem Volumen, wenn der Sockel bei gleichen Flächen doppelt so hoch wird?',o:[
-   {t:'Es verdoppelt sich.',ok:1,fb:'Stark! Die Höhe steht als Faktor vor der Klammer. Doppelte Höhe, doppeltes Volumen.'},
-   {t:'Es vervierfacht sich.',fb:'Vervierfachen würde es sich, wenn die Seiten doppelt so lang würden. Die Höhe steht nur einfach in der Formel.'},
-   {t:'Es bleibt genau gleich.',fb:'Die Flächen bleiben gleich, aber h steht in der Formel. Mehr Höhe heißt mehr Material.'},
-   {t:'Es steigt um ein Drittel.',fb:'Das Drittel steht fest in der Formel. Es ändert sich nicht mit der Höhe.'}],
-  hints:['Wo steht h in der Formel?','h steht als Faktor vor der Klammer.','Doppeltes h, alles andere gleich.']}
-]},
-/* ===== 4 Level 3: Das Loch ===== */
-{title:'Level 3: Das Loch im Sockel',blatt:'2',tag:'Lernabschnitt 2',sub:'Durchbruch, Restvolumen, Masse',badge:'🕳️ Lochprofi',num:3,hour:H1,short:'Durchbruch',
- ichkann:['Ich kann ein Loch, das gerade durch den ganzen Sockel geht, vom Volumen abziehen.','Ich kann sagen, wann dieser einfache Abzug genau stimmt.'],ik:[1,1],
- steps:[
- {type:'info',html:()=>person(`<p>Jetzt zum Loch in der Mitte. Es geht gerade von oben bis unten durch. So ein Loch heißt ${T('durchbruch')}. Schneidest du quer durch, siehst du immer dasselbe Quadrat 15 × 15. Das ist sein ${T('querschnitt')} ${K('A_D')}.</p><p>Der Durchbruch ist ein Quader, kein Stumpf. Er nimmt ${K('A_D\\cdot h')} weg. Was übrig bleibt, ist das ${T('restvolumen')}: ${K('V_\\text{rest}=V_0-A_D\\cdot h')}. Das stimmt genau, wenn der Querschnitt überall gleich ist und das Loch überall durch die volle Höhe läuft.</p>`)+
-   `${PS_FIG(PS_STUMPF(PS_S,{loch:1,mass:1,aria:'Sockel mit Loch 15 mal 15 über die volle Höhe'}))}${PS_FORM2()}<div class="task"><b>Ziel dieses Levels:</b> Du ziehst das Loch ab und rechnest die Masse aus.</div>`,
-  einfach:{html:()=>person(`<p>In der Mitte ist ein Loch. Es geht ganz durch. Es heißt ${T('durchbruch')}. Von oben siehst du ein Quadrat 15 × 15. Diese Fläche heißt ${T('querschnitt')}.</p><p>Das Loch ist wie ein schmaler Quader. Es nimmt Fläche mal Höhe weg. Der Rest heißt ${T('restvolumen')}.</p>`)+`${PS_FIG(PS_STUMPF(PS_S,{loch:1,mass:1}))}${PS_FORM2()}`},
-  profi:{html:()=>person(`<p>Ein senkrechter ${T('durchbruch')} mit konstantem ${T('querschnitt')} ${K('A_D')} über die volle Höhe ist ein Prisma mit ${K('V_D=A_D h')}. Das ${T('restvolumen')} ist ${K('V_0-A_D h')}. Der Abzug ist exakt, solange Querschnitt und Materiallänge konstant sind.</p>`)+`${PS_FIG(PS_STUMPF(PS_S,{loch:1,mass:1}))}${PS_FORM2()}`}},
- {type:'decide',wechsel:'Skizze → Text',title:'Darf ich einfach abziehen?',text:`${OP('Beurteile')} jede Skizze: Stimmt der einfache Abzug ${K('A_D\\cdot h')} genau?`,
+ {type:'info',html:()=>person(`<p>Jetzt zum Schacht für den Becher. Er geht gerade vom Boden bis zum Rand. So ein Schacht heißt ${T('durchbruch')}. Schneidest du quer durch, siehst du immer dasselbe Quadrat 6 × 6. Das ist sein ${T('querschnitt')} ${K('A_D')}.</p><p>Der Schacht ist ein schmaler Quader, kein Stumpf. Er nimmt ${K('A_D\\cdot h')} weg. Was übrig bleibt, ist das ${T('restvolumen')}. Das stimmt genau, wenn der Querschnitt überall gleich ist und der Schacht über die ganze Höhe geht.</p>`)+
+   `${PC_FIG(PC_BOX(PC_K,{schacht:1,mass:1,aria:'Box mit Schacht 6 mal 6 über die volle Höhe'}))}${PC_FORM2()}`,
+  einfach:{html:()=>person(`<p>In der Mitte steckt ein Schacht für den Becher. Er geht ganz durch. Er heißt ${T('durchbruch')}. Von oben siehst du ein Quadrat 6 × 6. Diese Fläche heißt ${T('querschnitt')}.</p><p>Der Schacht ist wie ein schmaler Quader. Er nimmt Fläche mal Höhe weg. Der Rest heißt ${T('restvolumen')}.</p>`)+`${PC_FIG(PC_BOX(PC_K,{schacht:1,mass:1}))}${PC_FORM2()}`},
+  profi:{html:()=>person(`<p>Ein senkrechter ${T('durchbruch')} mit konstantem ${T('querschnitt')} ${K('A_D')} über die volle Höhe ist ein Prisma mit ${K('V_D=A_D h')}. Das ${T('restvolumen')} ist ${K('V_0-A_D h')}. Der Abzug ist exakt, solange Querschnitt und Länge konstant sind.</p>`)+`${PC_FIG(PC_BOX(PC_K,{schacht:1,mass:1}))}${PC_FORM2()}`}},
+ {type:'decide',wechsel:'Skizze → Text',title:'Darf ich einfach abziehen?',text:`${OP('Beurteile')} jede Skizze. Stimmt der einfache Abzug ${K('A_D\\cdot h')} genau?`,
   actions:['stimmt genau','stimmt so nicht'],
-  cards:[{title:'Loch 1',fig:PS_VORNSVG(PS_S,{loch:'voll',text:'15 × 15, ganz durch'}),ans:0,fb:['','Der Querschnitt ist überall 15 × 15 und das Loch läuft über die volle Höhe. Dann stimmt der Abzug genau.'],okfb:'Gleicher Querschnitt, volle Höhe: Der Abzug stimmt genau.'},
-         {title:'Loch 2',fig:PS_VORNSVG(PS_S,{loch:'halb',text:'15 × 15, nur 40 mm tief'}),ans:1,fb:['Das Loch endet nach 40 mm. Die Länge im Material ist nicht h.',''],okfb:'Das Loch ist nur 40 mm lang. Mit h = 80 mm zieht man doppelt so viel ab.'},
-         {title:'Loch 3',fig:PS_VORNSVG(PS_S,{loch:'eng',text:'unten breiter als oben'}),ans:1,fb:['Der Querschnitt ändert sich mit der Höhe. Dann gibt es kein einzelnes A_D.',''],okfb:'Der Querschnitt wird nach oben kleiner. Ein einziges A_D passt nicht.'},
-         {title:'Loch 4',fig:PS_VORNSVG(PS_S,{loch:'voll',text:'rund Ø10, ganz durch'}),ans:0,fb:['','Auch ein rundes Loch hat überall denselben Kreis als Querschnitt. Dann gilt A_D = π · 5² mal h genau.'],okfb:'Gleicher Kreis über die volle Höhe: Der Abzug stimmt genau.'}],
+  cards:[{title:'Schacht 1',fig:PC_VORNSVG(PC_K,{loch:'voll',text:'6 × 6, ganz durch'}),ans:0,fb:['','Der Querschnitt ist überall 6 × 6 und der Schacht läuft über die volle Höhe. Dann stimmt der Abzug genau.'],okfb:'Gleicher Querschnitt, volle Höhe: Der Abzug stimmt genau.'},
+         {title:'Schacht 2',fig:PC_VORNSVG(PC_K,{loch:'halb',text:'6 × 6, nur bis zur Mitte'}),ans:1,fb:['Der Schacht endet in der Mitte. Seine Länge ist nicht h.',''],okfb:`Der Schacht ist nur 7,5 cm lang. Mit ${K('h=15')} cm ziehst du doppelt so viel ab.`},
+         {title:'Schacht 3',fig:PC_VORNSVG(PC_K,{loch:'schraeg',text:'unten breiter als oben'}),ans:1,fb:[`Der Querschnitt ändert sich mit der Höhe. Dann gibt es keinen festen Querschnitt ${K('A_D')}.`,''],okfb:`Der Querschnitt wird nach oben kleiner. Ein fester Querschnitt ${K('A_D')} passt nicht.`},
+         {title:'Schacht 4',fig:PC_VORNSVG(PC_K,{loch:'voll',text:'rund 7 cm, ganz durch'}),ans:0,fb:['','Auch ein runder Schacht hat überall denselben Kreis als Querschnitt. Dann gilt Kreisfläche mal h genau.'],okfb:'Gleicher Kreis über die volle Höhe: Der Abzug stimmt genau.'}],
   wb:{w:['durchbruch','querschnitt'],s:['Der Abzug stimmt genau, wenn …']},
-  einfach:{text:`${OP('Beurteile')} jede Skizze: Ist das Loch überall gleich breit und geht es ganz durch?`},
-  hints:['Prüfe zwei Dinge: Ist das Loch überall gleich breit? Geht es ganz durch?','Ein Loch, das unterwegs endet, ist kürzer als h.','Zwei Löcher erfüllen beide Bedingungen.']},
- {type:'beispiel',title:'So rechnet Lena',wer:'Lena (Fertigung)',text:`Lena übt am kleinen Stumpf mit ${K('V_0=28\\,000')} mm³ und ${K('h=30')} mm. Er bekommt einen ${T('durchbruch')} 10 mm × 10 mm über die volle Höhe und ist aus Aluminium.`,
-  zeilen:[`${K('A_D=10^2=100\\,\\text{mm}^2')}`,`${K('V_D=100\\cdot 30\\,\\text{mm}^3=')} ___`,`${K('V_\\text{rest}=28\\,000-3000=25\\,000\\,\\text{mm}^3=25\\,\\text{cm}^3')}`,`${K('m=2{,}70\\,\\tfrac{\\text{g}}{\\text{cm}^3}\\cdot 25\\,\\text{cm}^3=67{,}5\\,\\text{g}')}`],
-  luecke:{zeile:1,o:[{t:'3000 mm³',ok:1,fb:'Richtig: Querschnitt mal Höhe, ohne durch 3.'},{t:'1000 mm³',fb:'Hier wurde durch 3 geteilt. Das Loch ist ein Quader, kein Stumpf.'},
-    {t:'300 mm³',fb:'Das ist Seite mal Höhe: 10 · 30. Nimm die Fläche 100 mm².'},{t:'100 mm³',fb:'Das ist nur die Fläche. Multipliziere noch mit der Höhe.'}]},
-  okfb:'Jetzt rechnest du den Sockel von Herrn Kemper.',
-  hints:['Das Loch ist ein schmaler Quader.','Quader: Fläche mal Höhe.','100 · 30 = ?']},
- {type:'calc',title:'Rest und Masse des Sockels',text:`${OP('Berechne')} für den Sockel den ${T('querschnitt')} des Lochs, das abgezogene Volumen, das ${T('restvolumen')} in cm³ und die Masse.`,
-  einfach:{text:`${OP('Berechne')} Schritt für Schritt: Fläche des Lochs, Volumen des Lochs, was übrig bleibt (in cm³), Masse.`},
-  profi:{text:`${OP('Berechne')} ${K('A_D')}, ${K('V_D=A_D h')}, ${K('V_\\text{rest}')} in cm³ und ${K('m=\\rho V_\\text{rest}')} für den Sockel aus Aluminium.`},
-  data:()=>`<p>${K('V_0=168\\,000')} mm³, ${K('h=80')} mm, Loch 15 mm × 15 mm, Aluminium ${K('\\rho=2{,}70')} g/cm³</p>${PS_FORM2()}`,
-  rows:[{pre:K('A_D='),ans:225,tol:0,u:'mm²',traps:[[30,'Das ist 2 · 15. Die Fläche ist 15 · 15.'],[60,'Das ist der Umfang des Quadrats.']]},
-        {pre:K('V_D='),ans:18000,tol:1,u:'mm³',traps:[[6000,'Hier wurde durch 3 geteilt. Das Loch ist ein Quader.'],[1200,'Das ist 15 · 80. Nimm die Fläche 225 mm².']]},
-        {pre:K('V_\\text{rest}='),ans:150,tol:0.05,u:'cm³',traps:[[186,'Das Loch wurde addiert. Bohren nimmt Material weg.'],[150000,'Das sind mm³. Teile durch 1000.'],[1500,'Der Faktor ist 1000, nicht 100.']]},
-        {pre:K('m='),ans:405,tol:0.5,u:'g',traps:[[55.56,'Das ist Volumen geteilt durch Dichte. Rechne Dichte mal Volumen.'],[453.6,'Das ist die Masse ohne Loch. Nimm das Restvolumen.'],[1177.5,'Das ist die Masse mit der Dichte von Stahl. Der Sockel ist aus Aluminium.']]}],
-  after:`${K('V_D=225\\cdot 80=18\\,000')} mm³, ${K('V_\\text{rest}=150\\,000')} mm³ ${K('=150')} cm³, ${K('m=2{,}70\\cdot 150=405')} g. Der Rest ist positiv und kleiner als ${K('V_0')} ✓`,
-  hints:['Fläche des Lochs: 15 · 15.','Volumen des Lochs: Fläche mal 80. Dann von 168 000 abziehen.','Durch 1000 für cm³, dann mal 2,70.'],
-  twin:{type:'calc',title:'Zwilling: Der hohe Sockel mit Loch',text:`Der hohe Stumpf hat ${K('V_0=87\\,750')} mm³ und ${K('h=90')} mm. Er bekommt ein Loch 10 mm × 10 mm über die volle Höhe und ist aus Aluminium. ${OP('Berechne')} Restvolumen und Masse.`,
-   rows:[{pre:K('V_\\text{rest}='),ans:78.75,tol:0.02,u:'cm³',traps:[[96.75,'Das Loch wurde addiert.'],[84.75,'Hier wurde durch 3 geteilt.']]},
-         {pre:K('m='),ans:212.6,tol:0.2,u:'g',traps:[[29.17,'Das ist Volumen geteilt durch Dichte.'],[236.93,'Das ist die Masse ohne Loch.']]}],
-   after:`${K('V_D=100\\cdot 90=9000')} mm³, ${K('V_\\text{rest}=78\\,750')} mm³ ${K('=78{,}75')} cm³, ${K('m\\approx 212{,}6')} g.`}}
+  einfach:{text:`${OP('Beurteile')} jede Skizze. Ist der Schacht überall gleich breit? Geht er ganz durch?`},
+  hints:['Prüfe zwei Dinge: Ist der Schacht überall gleich breit? Geht er ganz durch?','Ein Schacht, der unterwegs endet, ist kürzer als h.','Zwei Schächte erfüllen beide Bedingungen.']},
+ {type:'beispiel',title:'So rechnet Mia mit Schacht',wer:'Mia (Orga-Team)',text:`Mias kleine Box hat ${K('V_0=700')} cm³ und ${K('h=12')} cm. In der Mitte steckt ein gerader Schacht 4 cm × 4 cm vom Boden bis zum Rand. Popcorn hat ${K('\\rho=0{,}03')} g/cm³.`,
+  zeilen:[`${K('A_D=4^2=16\\,\\text{cm}^2')}`,`${K('V_D=16\\cdot 12\\,\\text{cm}^3=')} ___`,`${K('V_\\text{rest}=700-192=508\\,\\text{cm}^3')}`,`${K('m=0{,}03\\,\\tfrac{\\text{g}}{\\text{cm}^3}\\cdot 508\\,\\text{cm}^3\\approx 15{,}2\\,\\text{g}')}`],
+  luecke:{zeile:1,o:[{t:'192 cm³',ok:1,fb:'Richtig: Querschnitt mal Höhe, ohne durch 3.'},{t:'64 cm³',fb:'Hier ist durch 3 geteilt. Der Schacht ist ein Quader, kein Stumpf.'},
+    {t:'48 cm³',fb:'Das ist Seite mal Höhe: 4 · 12. Nimm die Fläche 16 cm².'},{t:'16 cm³',fb:'Das ist nur die Fläche. Multipliziere noch mit der Höhe.'}]},
+  okfb:'Gleich rechnet ihr im Team einen größeren Eimer.',wb:{w:['restvolumen'],s:['Übrig bleiben …, weil …']},
+  hints:['Der Schacht ist ein schmaler Quader.','Quader: Fläche mal Höhe.',`${K('16\\cdot 12=\\,?')}`]}
 ]},
-/* ===== 5 Partneraufgabe ===== */
-{title:'Partneraufgabe: Der Stahlsockel',blatt:'2',tag:'Lernabschnitt 2 · zu zweit oder zu dritt',sub:'Volumen, Probe, Rest und Masse',badge:'🤝 Teamplayer',hour:H2,short:'Stahlsockel',
- ichkann:['Ich kann im Team das volle Volumen eines neuen Sockels ausrechnen und mit den Grenzen prüfen.','Ich kann im Team das Loch abziehen und die Masse ausrechnen.'],ik:[0,1],
- partner:{rollen:{A:{name:'Zeichnung',text:'Du hast die Zeichnungen des Stahlsockels.'},B:{name:'Formeln',text:'Du hast die Formelkarte.'},C:{name:'Regeln',text:'Du hast die Prüfregel und den Werkstoff.'}},
-   kontrolle:['Steht unter der Wurzel das Produkt?','Liegt das Volumen zwischen den Grenzen?','Steht das Restvolumen in cm³?']},
+/* ===== 3 Partneraufgabe ===== */
+{title:'Partneraufgabe: Der Party-Eimer',blatt:'1',tag:'Lernabschnitt 1 · zu zweit oder zu dritt',sub:'Volumen, Schacht und Gewicht',badge:'🤝 Teamplayer',hour:H1,short:'Party-Eimer',
+ ichkann:['Ich kann im Team ausrechnen, wie viel in einen neuen Eimer passt.','Ich kann im Team den Schacht abziehen und das Gewicht des Popcorns ausrechnen.'],ik:[0,1],
+ partner:{rollen:{A:{name:'Zeichnung',text:'Du hast die Zeichnung des Party-Eimers mit Maßen.'},B:{name:'Formeln',text:'Du hast die Formelkarte.'},C:{name:'Popcorn',text:'Du hast Mias Messung und die Prüfregel.'}},
+   kontrolle:['Steht unter der Wurzel das Produkt?','Ist der Schacht ohne durch 3 abgezogen?','Ist die Dichte von Popcorn eingesetzt?']},
  steps:[
- {type:'info',html:()=>person(`<p>Neuer Auftrag: Ein Stahlsockel für eine Messmaschine. Die Zeichnungen liegen bei Rolle A, die Formeln bei Rolle B, Prüfregel und Werkstoff bei Rolle C. Das schafft ihr nur <b>gemeinsam</b>.</p>`)+
-   `<div class="merke"><b>So funktioniert die Partneraufgabe:</b> Erst löst jede Person ihren eigenen Teil. Dann zeigt dein Gerät einen <b>Teilcode</b>, den du deinem Team sagst. Mit den Codes aller im Team öffnet sich die gemeinsame Aufgabe (zu zweit übernimmt B die Karte von C mit). Ihr besprecht sie und gebt alle das Ergebnis ein. Pro Aufgabe gibt es bis zu 10 ⭐, am Ende bis zu <b>15 ⭐ Teambonus</b>.</div>`},
- {type:'team',title:'Das volle Volumen des Stahlsockels',text:'Berechnet gemeinsam das Volumen des vollen Stahlsockels und prüft es.',
-  A:{info:()=>`<p>Zeichnung des Stahlsockels mit Maßen in mm:</p>${PS_FIG(PS_STUMPF({a1:80,a2:40,h:60},{mass:1,aria:'Stahlsockel mit den Seiten 80 und 40 und der Höhe 60'}))}<p class="tip">Die Formel kennt nur Rolle B, die Prüfregel nur Rolle C.</p>`,
-     teil:{type:'calc',title:'Die beiden Flächen',text:`${OP('Berechne')} aus deiner Zeichnung die untere und die obere Fläche.`,
-       rows:[{pre:K('A_1='),ans:6400,tol:0,u:'mm²',traps:[[160,'Das ist 2 · 80. Die Fläche ist 80 · 80.'],[3200,'Das ist 80 · 40. Die untere Fläche ist 80 · 80.']]},{pre:K('A_2='),ans:1600,tol:0,u:'mm²',traps:[[80,'Das ist 2 · 40. Die Fläche ist 40 · 40.']]}]}},
-  B:{info:()=>`<p>Deine Formelkarte:</p>${KD('V_0=\\dfrac{h}{3}\\left(A_1+\\sqrt{A_1\\cdot A_2}+A_2\\right)')}<p class="tip">Die Maße kennt nur Rolle A, die Prüfregel nur Rolle C.</p>`,
-     teil:{type:'mcq',title:'Unter der Wurzel',q:'Was steht in der Formel unter der Wurzel?',o:[
-       {t:'das Produkt A₁ · A₂',ok:1,fb:'Genau. Erst multiplizieren, dann die Wurzel ziehen.'},
-       {t:'die Summe A₁ + A₂',fb:'Die Summe steht nicht unter der Wurzel. Zwischen A₁ und A₂ steht ein Malpunkt.'},
-       {t:'der Mittelwert der Flächen',fb:'Der Mittelwert ist Tariks Abkürzung. In der Formel steht das Produkt.'},
-       {t:'die Höhe mal A₁',fb:'Die Höhe steht vor der Klammer, nicht unter der Wurzel.'}]}},
-  C:{info:()=>`<div class="merke"><b>Prüfregel:</b> Das Volumen liegt zwischen dem kleinen Quader ${K('A_2\\cdot h')} und dem großen Quader ${K('A_1\\cdot h')}. Haltet die ${T('obergrenze')} als Kontrollzeile fest.</div><p class="tip">Die Maße hat Rolle A, die Formel Rolle B.</p>`,
-     teil:{type:'mcq',title:'Warum eine Obergrenze?',q:'Warum liegt das Volumen des Sockels unter dem großen Quader A₁ · h?',o:[
-       {t:'Der Sockel passt ganz in den großen Quader.',ok:1,fb:'Genau. Was ganz hineinpasst, kann nicht mehr Volumen haben.'},
-       {t:'Der große Quader ist immer schwerer als Stahl.',fb:'Es geht um das Volumen, nicht um den Werkstoff.'},
-       {t:'Beim Quader wird auch durch 3 geteilt.',fb:'Beim Quader wird nicht durch 3 geteilt. Er ist Fläche mal Höhe.'},
-       {t:'Die obere Fläche ist größer als die untere.',fb:'Unten ist die Fläche größer. Deshalb umschließt der untere Quader den Sockel.'}]}},
-  gemeinsam:{type:'calc',title:'Volumen und Kontrolle',text:`${OP('Berechne')} gemeinsam das Wurzelglied, das Volumen und die Kontrollzeile.`,
-    rows:[{pre:'Wurzel aus A₁ · A₂ =',ans:3200,tol:0,u:'mm²',traps:[[89.44,'Das ist die Wurzel aus der Summe.'],[4000,'Das ist der Mittelwert der Flächen.']]},
-          {pre:K('V_0='),ans:224000,tol:1,u:'mm³',traps:[[672000,'Hier fehlt das Teilen durch 3.'],[240000,'Das ist Mittelwert mal Höhe.'],[160000,'Hier fehlt das Wurzelglied.']]},
-          {pre:'Kontrolle '+K('A_1\\cdot h='),ans:384000,tol:1,u:'mm³',traps:[[96000,'Das ist der kleine Quader A₂ · h. Rolle C will die Obergrenze.'],[128000,'Beim Quader wird nicht durch 3 geteilt.']]}],
-    after:`${K('V_0=20\\cdot(6400+3200+1600)=224\\,000')} mm³. Probe: ${K('96\\,000<224\\,000<384\\,000')} ✓`,
-    einfach:{text:`${OP('Berechne')} gemeinsam: Rolle A nennt die Flächen, Rolle B die Formel, Rolle C die Kontrolle.`}},
-  hints:['Rolle A nennt A₁ und A₂, Rolle B die Formel, Rolle C die Kontrollzeile.','√(6400 · 1600) = 3200.','60 : 3 = 20, dann mal die Klammer. Kontrolle: 6400 · 60.']},
- {type:'team',title:'Rest und Masse des Stahlsockels',text:'Zieht gemeinsam das Loch ab und berechnet die Masse.',
-  A:{info:()=>`<p>Draufsicht des Stahlsockels (Maße in mm). Das Loch geht senkrecht durch die volle Höhe ${K('h=60')} mm.</p>${PS_FIG(PS_DRAUF(PS_P))}<p class="tip">Die Formeln hat Rolle B, Werkstoff und Regel Rolle C.</p>`,
-     teil:{type:'calc',title:'Der Querschnitt',text:`${OP('Berechne')} den ${T('querschnitt')} des Lochs.`,
-       rows:[{pre:K('A_D='),ans:400,tol:0,u:'mm²',traps:[[40,'Das ist 2 · 20. Die Fläche ist 20 · 20.'],[80,'Das ist der Umfang des Lochs.']]}]}},
-  B:{info:()=>`<p>Deine Formelkarte:</p>${PS_FORM2()}<p>Aus der ersten Aufgabe: ${K('V_0=224\\,000')} mm³.</p><p class="tip">Die Maße des Lochs hat Rolle A, den Werkstoff Rolle C.</p>`,
-     teil:{type:'mcq',title:'Der Rechenweg',q:'In welcher Reihenfolge rechnet ihr?',o:[
-       {t:'Loch abziehen, in cm³ umrechnen, dann die Masse',ok:1,fb:'Genau. Die Dichte steht in g/cm³, deshalb kommt die Umrechnung vor der Masse.'},
-       {t:'Masse des vollen Sockels, dann das Loch addieren',fb:'Das Loch nimmt Material weg. Es wird abgezogen.'},
-       {t:'Loch abziehen, Masse mit mm³, dann umrechnen',fb:'Die Dichte steht in g/cm³. Das Volumen muss vorher in cm³ stehen.'},
-       {t:'Loch durch 3 teilen, abziehen, dann die Masse',fb:'Das Loch ist ein Quader. Es wird nicht durch 3 geteilt.'}]}},
-  C:{info:()=>`<div class="merke"><b>Werkstoff:</b> Stahl, ${K('\\rho=7{,}85')} g/cm³.<br><b>Regel:</b> Der Rest muss positiv und kleiner als das volle Volumen sein.</div><p class="tip">Die Maße hat Rolle A, die Formeln Rolle B.</p>`,
-     teil:{type:'mcq',title:'Darf man einfach abziehen?',q:'Das Loch ist überall 20 × 20 und geht durch die volle Höhe. Darf man einfach A_D · h abziehen?',o:[
-       {t:'Ja, Querschnitt und Länge bleiben gleich.',ok:1,fb:'Genau. Dann ist das Loch ein Quader mit A_D · h.'},
-       {t:'Nein, man muss wie beim Stumpf durch 3 teilen.',fb:'Das Loch wird nicht schmaler. Es ist ein Quader, kein Stumpf.'},
-       {t:'Nein, Löcher zieht man nie ab.',fb:'Löcher nehmen Material weg. Sie werden immer abgezogen.'},
-       {t:'Ja, aber nur bei einem Sockel aus Aluminium.',fb:'Der Werkstoff spielt für das Volumen keine Rolle.'}]}},
-  gemeinsam:{type:'calc',title:'Rest und Masse',text:`${OP('Berechne')} gemeinsam das Volumen des Lochs, das ${T('restvolumen')} in cm³ und die Masse.`,
-    rows:[{pre:K('V_D='),ans:24000,tol:1,u:'mm³',traps:[[8000,'Hier wurde durch 3 geteilt. Das Loch ist ein Quader.'],[1200,'Das ist 20 · 60. Nimm die Fläche 400 mm².']]},
-          {pre:K('V_\\text{rest}='),ans:200,tol:0.05,u:'cm³',traps:[[248,'Das Loch wurde addiert.'],[200000,'Das sind mm³. Teile durch 1000.']]},
-          {pre:K('m='),ans:1570,tol:1,u:'g',traps:[[540,'Das ist die Masse mit der Dichte von Aluminium. Rolle C nennt Stahl.'],[1758.4,'Das ist die Masse ohne Loch.'],[25.48,'Das ist Volumen geteilt durch Dichte.']]}],
-    after:`${K('V_D=400\\cdot 60=24\\,000')} mm³, ${K('V_\\text{rest}=200\\,000')} mm³ ${K('=200')} cm³, ${K('m=7{,}85\\cdot 200=1570')} g. Der Rest ist positiv und kleiner als ${K('V_0')} ✓`,
-    einfach:{text:`${OP('Berechne')} gemeinsam: Rolle A nennt die Fläche des Lochs, Rolle B die Formeln, Rolle C den Werkstoff.`}},
-  hints:['Rolle A nennt A_D, Rolle B die Formeln und V₀, Rolle C die Dichte.','400 · 60 abziehen von 224 000, dann durch 1000.','7,85 g/cm³ mal Restvolumen in cm³.']}
+ {type:'info',html:()=>person(`<p>Für die Pause gibt es auch einen großen Party-Eimer mit Schacht. Wie viel Popcorn kommt hinein? Die Zeichnung liegt bei Rolle A, die Formeln bei Rolle B, Mias Messung bei Rolle C. Das schafft ihr nur <b>gemeinsam</b>.</p>`)+
+   `<div class="merke spiel"><b>So funktioniert die Partneraufgabe:</b> Erst löst jede Person ihren eigenen Teil. Dann zeigt dein Gerät einen <b>Teilcode</b>, den du deinem Team sagst. Mit den Codes aller im Team öffnet sich die gemeinsame Aufgabe (zu zweit übernimmt B die Karte von C mit). Ihr besprecht sie und gebt alle das Ergebnis ein. Pro Aufgabe gibt es bis zu 10 ⭐, am Ende bis zu <b>15 ⭐ Teambonus</b>.</div>`},
+ {type:'team',title:'Wie viel Popcorn passt in den Party-Eimer?',text:'Berechnet gemeinsam Volumen, Restvolumen und Gewicht des Popcorns.',
+  A:{info:()=>`<p>Zeichnung des Party-Eimers mit Maßen. Der Schacht geht gerade vom Boden bis zum Rand.</p>${PC_FIG(PC_BOX(PC_P,{schacht:1,mass:1,aria:'Party-Eimer oben 24 cm, unten 16 cm, 18 cm hoch, Schacht 8 mal 8'}))}<p class="tip">Die Formeln kennt nur Rolle B, das Popcorn nur Rolle C.</p>`,
+     teil:{type:'calc',title:'Die beiden Flächen',text:`${OP('Berechne')} aus deiner Zeichnung die große Fläche oben und die kleine Fläche unten.`,
+       rows:[{pre:K('A_1='),ans:576,tol:0,u:'cm²',traps:[[48,'Das ist 2 · 24. Die Fläche ist 24 · 24.'],[384,'Das ist 24 · 16. Die obere Fläche ist 24 · 24.']]},{pre:K('A_2='),ans:256,tol:0,u:'cm²',traps:[[32,'Das ist 2 · 16. Die Fläche ist 16 · 16.'],[64,'Das ist der Schacht. Gesucht ist die Fläche unten.']]}]}},
+  B:{info:()=>`<p>Deine Formelkarte:</p>${KD('V_0=\\dfrac{h}{3}\\left(A_1+\\sqrt{A_1\\cdot A_2}+A_2\\right)')}${KD('V_\\text{rest}=V_0-A_D\\cdot h')}${KD('m=\\rho\\cdot V_\\text{rest}')}<p class="tip">Die Maße kennt nur Rolle A, das Popcorn nur Rolle C.</p>`,
+     teil:{type:'mcq',title:'Unter der Wurzel',q:'Was steht in der Formel für den Stumpf unter der Wurzel?',o:[
+       {t:`das Produkt ${K('A_1\\cdot A_2')}`,ok:1,fb:'Genau. Erst multiplizieren, dann die Wurzel ziehen.'},
+       {t:`die Summe ${K('A_1+A_2')}`,fb:`Die Summe steht nicht unter der Wurzel. Zwischen ${K('A_1')} und ${K('A_2')} steht ein Malpunkt.`},
+       {t:`der Mittelwert von ${K('A_1')} und ${K('A_2')}`,fb:'Der Mittelwert ist die Abkürzung des Chatbots. In der Formel steht das Produkt.'},
+       {t:`die Höhe mal ${K('A_1')}`,fb:'Die Höhe steht vor der Klammer, nicht unter der Wurzel.'}]}},
+  C:{info:()=>`<div class="merke spiel"><b>Mias Messung:</b> 1 Liter lockeres Popcorn wiegt 30 g. Also hat Popcorn ${K('\\rho=0{,}03')} g/cm³.<br><b>Prüfregel:</b> Das ${T('restvolumen')} muss positiv und kleiner als das volle Volumen sein.</div><p class="tip">Die Maße hat Rolle A, die Formeln Rolle B.</p>`,
+     teil:{type:'mcq',title:'Darf man einfach abziehen?',q:'Der Schacht ist überall 8 × 8 und geht vom Boden bis zum Rand. Darf man einfach Fläche mal Höhe abziehen?',o:[
+       {t:'Ja, Querschnitt und Länge bleiben gleich.',ok:1,fb:`Genau. Dann ist der Schacht ein Quader mit ${K('V_D=A_D\\cdot h')}.`},
+       {t:'Nein, man muss durch 3 teilen.',fb:'Der Schacht wird nicht schmaler. Er ist ein Quader, kein Stumpf.'},
+       {t:'Nein, Schächte zieht man nie ab.',fb:'Ein Schacht nimmt Platz weg. Du ziehst ihn immer ab.'},
+       {t:'Ja, aber nur bei einem runden Eimer.',fb:'Die Form des Eimers spielt keine Rolle. Es zählt der Schacht.'}]}},
+  gemeinsam:{type:'calc',title:'Volumen, Rest und Gewicht',text:`${OP('Berechne')} gemeinsam das volle Volumen. ${OP('Berechne')} dann das ${T('restvolumen')}. ${OP('Berechne')} zuletzt das Gewicht des Popcorns. Runde auf eine Nachkommastelle.`,
+    rows:[{pre:K('V_0='),ans:7296,tol:1,u:'cm³',traps:[[21888,'Hier fehlt das Teilen durch 3.'],[7488,'Das ist Mittelwert mal Höhe.'],[4992,'Hier fehlt die Wurzel 384.']]},
+          {pre:'Restvolumen',ans:6144,tol:1,u:'cm³',traps:[[8448,'Hier ist der Schacht addiert. Er nimmt aber Platz weg.'],[6912,'Hier ist der Schacht durch 3 geteilt. Er ist ein Quader.'],[7152,`Das ist ${K('7296-8\\cdot 18')}. Nimm die Fläche 64 cm² mal 18.`]]},
+          {pre:K('m='),ans:184.3,tol:.2,u:'g',traps:[[218.9,'Das ist das Gewicht ohne Schacht. Nimm das Restvolumen.'],[204800,'Das ist Volumen geteilt durch Dichte. Rechne Dichte mal Volumen.'],[18432,'Das ist das Dreifache des Restvolumens. Die Dichte ist 0,03 und nicht 3.']]}],
+    after:`${K('V_0=\\tfrac{18}{3}\\cdot(576+384+256)=6\\cdot 1216=7296')} cm³, ${K('V_D=64\\cdot 18=1152')} cm³, ${K('V_\\text{rest}=6144')} cm³ ${K('\\approx 6{,}1')} L, ${K('m=0{,}03\\cdot 6144\\approx 184{,}3')} g. Der Rest ist positiv und kleiner als ${K('V_0')} ✓`,
+    einfach:{text:`${OP('Berechne')} gemeinsam Schritt für Schritt: volles Volumen, Volumen ohne Schacht, Gewicht. Rolle A nennt die Maße, Rolle B die Formeln, Rolle C das Popcorn.`},
+    profi:{text:`${OP('Berechne')} gemeinsam ${K('V_0')}, ${K('V_\\text{rest}=V_0-A_D h')} und ${K('m=\\rho V_\\text{rest}')} für den Party-Eimer.`}},
+  hints:['Rolle A nennt Seiten, Höhe und Schacht. Rolle B nennt die Formeln. Rolle C nennt die Dichte.',`${K('\\sqrt{576\\cdot 256}=384')}. Dann ${K('18:3=6')} mal die Klammer.`,'Schacht: 64 · 18 abziehen. Dann mal 0,03.']}
 ]},
-/* ===== 6 Gegner 2: Die Materialabnahme ===== */
-{title:'Gegner 2: Die Materialabnahme',tag:'Aufgabenblock 2',sub:'Rest, Masse, Kontrolle',badge:'⚖️ Material geprüft',hour:H2,short:'Materialabnahme',rankUp:'Materialplaner',
- boss:{name:'Herr Dietrich',role:'Qualitätssicherung: „Eine Masse, die ich nicht nachprüfen kann, geht nicht an den Kunden!“',ava:'🤨',bar:'Zweifel',win:'Herr Dietrich ist überzeugt!'},steps:[
- {type:'info',html:()=>person(`<p>Bevor eine Rechnung an den Kunden geht, prüfe ich sie nach. Drei Aufgaben und eine Abstimmung. Zeigt mir, dass ihr Fehler findet.</p>`,BOSS2)+
-   `<div class="merke"><b>Gegner 2:</b> Wieder bis zu 15 ⭐ pro Aufgabe, Hilfen sind frei, die letzte Hilfe 🔁 Rückblick zeigt die passende Level-Aufgabe.</div>`},
- {type:'calc',blatt:'G2',title:'Der zweite Sockel mit Loch',text:`Der zweite Sockel aus Aluminium hat ${K('V_0=78\\,000')} mm³ und ${K('h=60')} mm. Er bekommt einen ${T('durchbruch')} 10 mm × 10 mm über die volle Höhe. ${OP('Berechne')} das Volumen des Lochs, das ${T('restvolumen')} und die Masse.`,
-  data:()=>`<p>${K('\\rho=2{,}70')} g/cm³</p>${PS_FORM2()}`,
-  rows:[{pre:K('V_D='),ans:6000,tol:1,u:'mm³',traps:[[2000,'Hier wurde durch 3 geteilt. Das Loch ist ein Quader.'],[600,'Das ist 10 · 60. Nimm die Fläche 100 mm².']]},
-        {pre:K('V_\\text{rest}='),ans:72,tol:0.02,u:'cm³',traps:[[84,'Das Loch wurde addiert.'],[76,'Hier wurde das Loch durch 3 geteilt.'],[72000,'Das sind mm³. Teile durch 1000.']]},
-        {pre:K('m='),ans:194.4,tol:0.2,u:'g',traps:[[26.67,'Das ist Volumen geteilt durch Dichte.'],[565.2,'Das ist die Masse mit der Dichte von Stahl.'],[210.6,'Das ist die Masse ohne Loch.'],[205.2,'Diese Masse gehört zum Loch, das durch 3 geteilt wurde.']]}],
-  after:`${K('V_D=100\\cdot 60=6000')} mm³, ${K('V_\\text{rest}=72\\,000')} mm³ ${K('=72')} cm³, ${K('m=2{,}70\\cdot 72=194{,}4')} g.`,
-  einfach:{text:`${OP('Berechne')} für den zweiten Sockel (Volumen 78 000 mm³, Höhe 60 mm, Loch 10 × 10, Aluminium): Volumen des Lochs, Rest in cm³, Masse.`},
-  hints:['Loch: 10 · 10 · 60.','78 000 minus Loch, dann durch 1000.','2,70 g/cm³ mal Rest in cm³.'],recap:[4,3],
-  twin:{type:'calc',title:'Zwilling: Der kleine Sockel',text:`Der kleine Stumpf (${K('V_0=28\\,000')} mm³, ${K('h=30')} mm, Aluminium) bekommt ein Loch 8 mm × 8 mm über die volle Höhe. ${OP('Berechne')} Rest und Masse.`,
-   rows:[{pre:K('V_\\text{rest}='),ans:26.08,tol:0.02,u:'cm³',traps:[[29.92,'Das Loch wurde addiert.'],[27.36,'Hier wurde durch 3 geteilt.']]},{pre:K('m='),ans:70.4,tol:0.1,u:'g',traps:[[9.66,'Das ist Volumen geteilt durch Dichte.'],[75.6,'Das ist die Masse ohne Loch.']]}],
-   after:`${K('V_D=64\\cdot 30=1920')} mm³, ${K('V_\\text{rest}=26\\,080')} mm³ ${K('=26{,}08')} cm³, ${K('m\\approx 70{,}4')} g.`}},
- {type:'mcq',title:'Der Kontrollschritt',text:`Dietrich: „Ein Kollege meldet für den Sockel von Herrn Kemper ein ${T('restvolumen')} von 486 000 mm³.“`,q:'Was schließt du daraus?',o:[
-   {t:'Falsch, es liegt über der Obergrenze 288 000 mm³.',ok:1,fb:'Genau. Mehr als der große Quader geht nicht. Der Kollege hat beim Stumpf nicht durch 3 geteilt: 504 000 − 18 000 = 486 000.'},
-   {t:'Richtig, es ist kleiner als das Volumen ohne Loch.',fb:'Kleiner als V₀ reicht nicht, wenn V₀ selbst falsch ist. Prüfe mit dem großen Quader A₁ · h.'},
-   {t:'Richtig, ein Restvolumen muss nur positiv sein.',fb:'Positiv ist nur die erste Probe. Der Rest muss auch unter dem großen Quader liegen.'},
-   {t:'Falsch, es müsste genau 168 000 mm³ sein.',fb:'168 000 mm³ ist das volle Volumen. Der Rest ist kleiner, nämlich 150 000 mm³.'}],
-  wb:{w:['obergrenze','restvolumen'],s:['Das Ergebnis liegt über …, deshalb …']},
-  hints:['Rechne den großen Quader aus: 3600 · 80.','Kann der Rest größer sein als der große Quader?','486 000 liegt über 288 000.'],recap:[2,2]},
- {type:'mcq',title:'Ein Loch, das nicht durchgeht',text:`Ein Sockel mit ${K('h=80')} mm bekommt von oben ein Loch 15 mm × 15 mm, das nur 40 mm tief geht.`,q:'Wie viel Material nimmt das Loch weg?',o:[
-   {t:'225 · 40 mm³ = 9000 mm³',ok:1,fb:'Genau. Das Loch ist nur 40 mm lang. Der Querschnitt ist gleich, also Fläche mal Lochtiefe.'},
-   {t:'225 · 80 mm³ = 18 000 mm³',fb:'Das Loch geht nicht durch die volle Höhe. Mit 80 mm ziehst du doppelt so viel ab.'},
-   {t:'225 · 40 : 3 mm³ = 3000 mm³',fb:'Das Loch hat überall denselben Querschnitt. Es wird nicht durch 3 geteilt.'},
-   {t:'15 · 40 mm³ = 600 mm³',fb:'Hier fehlt eine Seite: Der Querschnitt ist 15 · 15 = 225 mm².'}],
-  wb:{w:['querschnitt'],s:['Das Loch ist nur … lang, deshalb …']},
-  hints:['Wie lang ist das Loch im Material?','Der Querschnitt ist überall 15 · 15.','Fläche mal Länge des Lochs.'],recap:[4,1]},
- {type:'vote',id:'m1',phase:'nach',title:'Abstimmung nachher',q:'Tarik sagt: „Mittelwert der beiden Flächen mal Höhe ergibt genau das Material.“ Stimmt das?',ok:1,
-  fix:'Das stimmt nicht. Die Seiten werden nach oben gleichmäßig kürzer, die Flächen aber schneller kleiner. In halber Höhe ist die Fläche 2025 mm², der Mittelwert 2250 mm². Deshalb ergibt die Abkürzung beim Sockel 180 000 mm³ statt 168 000 mm³, also 12 000 mm³ zu viel.'},
- {type:'mcq',bonus:1,art:'transfer',title:'Transfer: Der Pflanzkübel',text:'Ein Pflanzkübel hat innen oben 40 cm × 30 cm, unten 20 cm × 15 cm und ist 30 cm hoch. Beide Rechtecke sind ähnlich.',q:'Wie viel Erde passt hinein?',o:[
-   {t:'21 Liter',ok:1,fb:'Stark! A₁ = 1200 cm², A₂ = 300 cm², √(1200 · 300) = 600 cm². V = 10 · 2100 = 21 000 cm³ = 21 l.'},
-   {t:'22,5 Liter',fb:'Das ist Mittelwert mal Höhe: 750 · 30. Wie beim Sockel ist das etwas zu viel.'},
-   {t:'63 Liter',fb:'Hier fehlt das Teilen durch 3.'},
-   {t:'15,4 Liter',fb:'Hier steht die Summe unter der Wurzel. In die Formel gehört das Produkt.'}],
-  hints:['Hier ist die obere Fläche die große: 40 · 30.','√(1200 · 300) = 600.','1000 cm³ = 1 Liter.']}
+/* ===== 4 Gegner: Die Kasse (letzte Aufgabe = Faktencheck) ===== */
+{title:'Gegner: Die Kasse des Filmabends',tag:'Aufgabenblock 1',sub:'Probe, Fehlersuche, Faktencheck',badge:'🧐 Kasse überzeugt',hour:H1,short:'Kasse',rankUp:'Faktenprüfer',
+ boss:{name:'Frau Okafor',role:'Kasse: „Ich kaufe nur so viel Popcorn ein, wie wirklich in die Boxen passt.“',ava:'👩‍💼',bar:'Zweifel',win:'Frau Okafor ist überzeugt. Sie kauft das Popcorn nach eurem Faktencheck ein!'},steps:[
+ {type:'info',html:()=>person(`<p>Bevor ich einkaufe, prüfe ich zwei weitere Boxen. Dann will ich euren Faktencheck sehen. Überzeugt mich!</p>`,PC_BOSS)+
+   `<div class="merke spiel"><b>So funktioniert ein Gegner:</b> Jede gelöste Aufgabe senkt den Zweifel. Du wählst selbst, womit du anfängst. Beim ersten Versuch gibt es bis zu 15 ⭐ pro Aufgabe, nach Fehlern weniger. Hilfen sind immer frei und kosten keine Sterne. Die letzte Hilfe 🔁 Rückblick zeigt dir die passende Aufgabe aus dem Level. Die Daten der Kombi-Box stehen unter 📂. Im Shop gibt es für deine Sterne Quiz-Joker (50:50 für 10 ⭐, +15 s für 5 ⭐).</div>`},
+ {type:'calc',title:'Die Mini-Box',text:`Eine Mini-Box ist oben 15 cm × 15 cm groß, unten 10 cm × 10 cm und 12 cm hoch. ${OP('Berechne')} zuerst ihr Volumen. ${OP('Berechne')} dann die ${T('untergrenze')} und die ${T('obergrenze')}.`,
+  rows:[{pre:K('V_0='),ans:1900,tol:1,u:'cm³',traps:[[5700,'Hier fehlt das Teilen durch 3.'],[1950,'Das ist Mittelwert mal Höhe. Diese Abkürzung ergibt zu viel.'],[1300,'Hier fehlt die Wurzel 150 in der Klammer.'],[1372.1,'Unter die Wurzel gehört das Produkt, nicht die Summe.']]},
+        {pre:'Untergrenze '+K('A_2\\cdot h='),ans:1200,tol:0,u:'cm³',traps:[[2700,'Das ist der breite Kasten. Die Untergrenze ist der schmale.'],[400,'Einen Kasten teilst du nicht durch 3.']]},
+        {pre:'Obergrenze '+K('A_1\\cdot h='),ans:2700,tol:0,u:'cm³',traps:[[1200,'Das ist der schmale Kasten. Die Obergrenze ist der breite.'],[900,'Einen Kasten teilst du nicht durch 3.']]}],
+  after:`${K('V_0=\\tfrac{12}{3}\\cdot(225+150+100)=4\\cdot 475=1900')} cm³. Probe: ${K('1200<1900<2700')} ✓`,
+  einfach:{text:`Die Mini-Box ist oben 15 cm breit, unten 10 cm und 12 cm hoch. ${OP('Berechne')} das Volumen. ${OP('Berechne')} dann den schmalen Kasten ${K('A_2\\cdot h')} und den breiten Kasten ${K('A_1\\cdot h')}.`},
+  hints:[`${K('A_1=225')} cm², ${K('A_2=100')} cm², die Wurzel aus dem Produkt ist 150 cm².`,`${K('12:3=4')}, dann mal die Klammer.`,'Schmaler Kasten: 100 · 12. Breiter Kasten: 225 · 12.'],recap:[1,2],
+  twin:{type:'calc',title:'Zwilling: Die Tüten-Box',text:`Eine Box ist oben 14 cm × 14 cm groß, unten 8 cm × 8 cm und 18 cm hoch. ${OP('Berechne')} ihr Volumen und die beiden Grenzen.`,
+   rows:[{pre:K('V_0='),ans:2232,tol:1,u:'cm³',traps:[[6696,'Hier fehlt das Teilen durch 3.'],[2340,'Das ist Mittelwert mal Höhe.']]},
+         {pre:'Untergrenze:',ans:1152,tol:0,u:'cm³',traps:[[3528,'Das ist die Obergrenze.']]},
+         {pre:'Obergrenze:',ans:3528,tol:0,u:'cm³',traps:[[1152,'Das ist die Untergrenze.']]}],
+   after:`${K('V_0=6\\cdot(196+112+64)=2232')} cm³, Probe ${K('1152<2232<3528')} ✓`}},
+ {type:'fehlersuche',blatt:'G1',title:'Jonas und die Kino-Box',wer:'Jonas',text:`Jonas rechnet für eine Kino-Box. Sie ist oben 16 cm × 16 cm groß, unten 10 cm × 10 cm und 18 cm hoch. Ein gerader Schacht 6 cm × 6 cm geht vom Boden bis zum Rand. ${OP('Beurteile')} seine Rechnung. Tippe zuerst die falsche Zeile an. Wähle dann das richtige Ergebnis.`,
+  zeilen:[`${K('V_0=\\tfrac{18}{3}\\cdot(256+160+100)=3096\\,\\text{cm}^3')}`,`${K('A_D=6^2=36\\,\\text{cm}^2')}`,`${K('V_D=36\\cdot 18:3=216\\,\\text{cm}^3')}`,`${K('V_\\text{rest}=3096-216=2880\\,\\text{cm}^3,\\; m=0{,}03\\cdot 2880\\approx 86{,}4\\,\\text{g}')}`],
+  falsch:2,warum:`In Zeile 3 teilt Jonas durch 3. Der Schacht ist überall gleich breit, er ist ein Quader und kein Stumpf. Richtig: ${K('V_D=36\\cdot 18=648')} cm³.`,
+  fb:{0:`Diese Zeile stimmt: ${K('18:3=6')} und ${K('6\\cdot 516=3096')}.`,1:`Diese Zeile stimmt: Der Schacht hat ${K('6\\cdot 6=36')} cm².`,3:'Diese Zeile rechnet richtig mit dem Wert aus Zeile 3. Der Fehler liegt davor.'},
+  korr:{q:'Wie viel Popcorn passt wirklich hinein, und wie schwer ist es?',o:[
+   {t:'2448 cm³ und etwa 73,4 g',ok:1,fb:`Genau: ${K('3096-648=2448')} cm³, ${K('0{,}03\\cdot 2448\\approx 73{,}4')} g.`},
+   {t:'2880 cm³ und etwa 86,4 g',fb:'Das ist der Wert von Jonas. Hier ist der Schacht durch 3 geteilt.'},
+   {t:'3744 cm³ und etwa 112,3 g',fb:'Hier ist der Schacht addiert. Er nimmt aber Platz weg.'},
+   {t:'3060 cm³ und etwa 91,8 g',fb:'Hier ist nur die Fläche 36 abgezogen. Nimm Fläche mal Höhe.'}]},
+  einfach:{text:`Jonas rechnet, wie viel Popcorn in eine Kino-Box mit Schacht passt. ${OP('Beurteile')} seine Rechnung. Tippe zuerst die falsche Zeile an. Wähle dann das richtige Ergebnis.`},
+  hints:['Prüfe jede Zeile: Ist der Körper ein Stumpf oder ein Quader?','Durch 3 teilt man nur beim Stumpf.',`Der Schacht: ${K('36\\cdot 18=648')} cm³.`],recap:[2,2]},
+ {type:'mcq',bonus:1,art:'gegenfrage',title:'Gegenfrage: Oben so groß wie unten',q:'Was ändert sich, wenn eine Box oben genauso groß ist wie unten?',o:[
+   {t:'Sie ist ein Quader, der Mittelwert ist dann genau.',ok:1,fb:`Genau. Mit ${K('A_1=A_2=A')} ergibt die Formel ${K('V=A\\cdot h')}. Der Mittelwert der Flächen ist dann auch ${K('A')}, die Abkürzung stimmt.`},
+   {t:'Die Formel gilt dann nicht mehr, man muss schätzen.',fb:`Die Formel gilt weiter: ${K('\\tfrac{h}{3}\\cdot(A+A+A)=A\\cdot h')}.`},
+   {t:'Der Mittelwert ist dann noch stärker zu groß.',fb:'Je ähnlicher die Flächen, desto kleiner der Fehler. Bei gleichen Flächen ist er null.'},
+   {t:'Dann teilt man das Volumen durch 3, wie beim Stumpf.',fb:`${K('\\tfrac{h}{3}\\cdot(A+A+A)=A\\cdot h')}. Das Teilen durch 3 hebt sich auf.`}],
+  hints:[`Setze ${K('A_1=A_2=A')} in die Formel ein.`,`Wie groß ist dann ${K('\\sqrt{A\\cdot A}')}?`,`${K('\\tfrac{h}{3}\\cdot 3A=\\,?')}`]},
+ {type:'mcq',bonus:1,art:'transfer',title:'Transfer: Der Pflanzkübel',text:'Ein Pflanzkübel ist innen oben 40 cm × 30 cm groß, unten 20 cm × 15 cm und 30 cm hoch. Beide Rechtecke sind ähnlich.',q:'Wie viel Erde passt hinein?',o:[
+   {t:'21 Liter',ok:1,fb:`Stark! ${K('A_1=1200')} cm², ${K('A_2=300')} cm², Wurzel 600 cm². ${K('V=10\\cdot 2100=21\\,000')} cm³, also 21 L.`},
+   {t:'22,5 Liter',fb:'Das ist Mittelwert mal Höhe: 750 · 30. Diese Abkürzung ergibt zu viel.'},
+   {t:'15 Liter',fb:'Hier fehlt die Wurzel 600 in der Klammer.'},
+   {t:'63 Liter',fb:'Hier fehlt das Teilen durch 3.'}],
+  hints:['Die Formel gilt für alle ähnlichen Flächen, nicht nur für Quadrate.',`${K('A_1=40\\cdot 30')}, ${K('A_2=20\\cdot 15')}, Wurzel aus dem Produkt.`,`${K('1000\\,\\text{cm}^3=1\\,\\text{L}')}.`]},
+ {type:'cloze',title:'Der Faktencheck',text:`${OP('Ergänze')} Beleg und Urteil für den Faktencheck zur Antwort des Chatbots. Danach erscheint dein Faktencheck.`,data:()=>PC_DATEN(),parts:[
+   ['Das volle Volumen ist ',[K('\\tfrac{15}{3}\\cdot(400+240+144)=3920'),K('\\tfrac{400+144}{2}\\cdot 15=4080'),K('15\\cdot(400+240+144)=11\\,760')],0,' cm³.<br>'],
+   ['Ohne den Schacht bleiben ',['3380 cm³','3540 cm³','4460 cm³'],0,' für Popcorn.<br>'],
+   ['Urteil: Die Antwort „genau 3540 cm³“ ',['stimmt nicht','stimmt','stimmt nur ohne Schacht'],0,'.']],
+  doc:PC_DOC,
+  okfb:'Beleg und Urteil stehen. Schreib den Faktencheck auf dem Lernblatt mit.',
+  hints:['Rechne mit der Formel für den Stumpf, nicht mit dem Mittelwert.','Ziehe den Schacht mit 540 cm³ ab.','3380 cm³ ist weniger als die 3540 cm³ des Chatbots.'],recap:[1,3]},
+ {type:'vote',id:'bot',phase:'nach',title:'Abstimmung nachher',q:'Der Chatbot sagt: „In die Kombi-Box passen genau 3540 cm³ Popcorn.“ Stimmt das?',ok:1,
+  fix:'Die Antwort stimmt nicht. Der Schacht ist richtig abgezogen, aber der Mittelwert von Boden und Öffnung mal Höhe ergibt 4080 cm³ statt 3920 cm³. In halber Höhe ist die Fläche nur 256 cm², nicht 272 cm². Deshalb passen 3380 cm³ hinein, also 160 cm³ weniger. Wie man runde Becher und Tüten rechnet, lernst du in Etappe 7.'},
+ {type:'write',title:'Faktencheck: Richtig ist …',text:`${OP('Formuliere')} für den Faktencheck in einem Satz, was richtig ist. Nenne darin, wie viel Popcorn in die Kombi-Box passt.`,save:'richtig',min:30,
+  keys:['3380','3,4','3,38','knapp'],placeholder:'Richtig ist: …',
+  example:'Richtig ist: In die Kombi-Box passen 3380 cm³ Popcorn, also knapp 3,4 Liter.',
+  okfb:'Dein Satz steht im Faktencheck. Übertrage ihn auf das Lernblatt.',missfb:'Nenne, wie viel Popcorn hineinpasst: in cm³ oder in Litern.',
+  starters:['Richtig ist: In die Kombi-Box passen','Weil der Mittelwert zu viel ergibt,'],
+  wb:{w:['pyramidenstumpf','restvolumen'],s:['In die Box passen …, also etwa … Liter.','Der Chatbot liegt … zu hoch, weil …']},
+  einfach:{text:`${OP('Formuliere')} einen Satz: Wie viel Popcorn passt in die Kombi-Box?`},
+  hints:['Welches Restvolumen steht in deinem Beleg?','1000 cm³ sind 1 Liter.','Beginne mit „Richtig ist: In die Kombi-Box passen …“.']}
 ]},
-/* ===== 7 Finale ===== */
-{title:'Finale: Das Kundengespräch',tag:'Handlungsprodukt',sub:'Werkstattkarte WK-06 erstellen',badge:'🏁 Kalkulationsprofi',hour:H2,short:'Werkstattkarte',final:true,rankUp:'Kalkulationsprofi',
- boss:{name:'Das Kundengespräch',role:'Herr Kemper, Lena, Frau Brandt und Herr Dietrich warten auf eure Karte',ava:'🗂️',bar:'Offene Fragen',win:'Eure Werkstattkarte WK-06 überzeugt alle!'},steps:[
- {type:'info',html:()=>person(`<p>Jetzt bauen wir aus euren Ergebnissen die <b>Werkstattkarte WK-06</b> für den Sockel von Herrn Kemper. Mit ihr kann die Werkstatt das Material bestellen und den Preis nennen.</p>`)},
- {type:'cloze',title:'Abschnitt 1: Die Rechnung',text:`${OP('Vervollständige')} die Werkstattkarte.`,data:()=>PS_DATEN(),parts:[
-   ['<b>Vollvolumen:</b> ',[K('V_0=168\\,000\\,\\text{mm}^3'),K('V_0=180\\,000\\,\\text{mm}^3'),K('V_0=504\\,000\\,\\text{mm}^3')],0,'<br>'],
-   ['<b>Restvolumen:</b> ',[K('150\\,\\text{cm}^3'),K('186\\,\\text{cm}^3'),K('1500\\,\\text{cm}^3')],0,'<br>'],
-   ['<b>Masse:</b> ',[K('405\\,\\text{g}'),K('453{,}6\\,\\text{g}'),K('55{,}6\\,\\text{g}')],0,'<br>'],
-   ['<b>Probe:</b> ',[K('72\\,000<168\\,000<288\\,000'),K('168\\,000<180\\,000<288\\,000'),K('72\\,000<288\\,000<504\\,000')],0,' (in mm³)']],
-  okfb:'Volumen, Rest, Masse und Probe stehen auf der Karte.',
-  hints:['Das Vollvolumen hast du in Level 1 ausgerechnet.','Der Rest ist das Vollvolumen minus Loch, in cm³.','Die Probe vergleicht das Vollvolumen mit den beiden Quadern.']},
- {type:'write',title:'Abschnitt 2: Die Probe in Worten',text:`${OP('Begründe')} für Herrn Kemper in zwei Sätzen, warum das Ergebnis stimmt und warum Tariks Abkürzung nicht reicht.`,save:'probe',min:40,
-  keys:['zwischen','quader','grenze','72','288','mittelwert','zu viel','zu groß','kleiner','2025','2250'],
-  starters:['Das Volumen liegt zwischen','Tariks Abkürzung ergibt','Der Rest ist'],wb:{w:['untergrenze','obergrenze','restvolumen'],s:['Das Volumen liegt zwischen … und …, weil …','Die Abkürzung ergibt zu viel, weil …']},
-  placeholder:'z. B.: Das Volumen liegt zwischen …',example:'Das Volumen 168 000 mm³ liegt zwischen dem kleinen Quader mit 72 000 mm³ und dem großen mit 288 000 mm³. Tariks Abkürzung ergibt 180 000 mm³ und damit zu viel, weil die Fläche in halber Höhe nur 2025 mm² beträgt und nicht 2250 mm².',
-  okfb:'Deine Begründung steht jetzt in der Werkstattkarte.',missfb:'Nenne die beiden Grenzen oder vergleiche Tariks Wert mit dem richtigen Volumen. Möchtest du deinen Text ergänzen?',
-  hints:['Zwischen welchen zwei Quadern liegt das Volumen?','Was hast du in der Simulation in halber Höhe gesehen?','Vergleiche 180 000 mit 168 000.']},
- {type:'selfcheck',title:'Deine Werkstattkarte WK-06',text:'Hier ist deine fertige Werkstattkarte. Prüfe sie mit der Checkliste.',doc:wkDoc,copy:wkText,checkTitle:'Endkontrolle',
-  items:['Skizze mit Maßen und Loch','Vollvolumen 168 000 mm³ mit Formel','Loch 18 000 mm³ abgezogen, Rest 150 cm³','Masse 405 g mit Dichte von Aluminium','Probe mit beiden Quadern und eigener Begründung'],
-  okfb:'Alles drin! Tippe auf „Gegner besiegen“ und stelle deine Karte vor.',
-  hints:['Gehe die Karte Zeile für Zeile durch.','Jeder Punkt der Checkliste gehört zu einer Zeile.','Hake erst ab, wenn du die Zeile gefunden hast.']}
+/* ===== 5 Trainingsraum (freiwillig, zählt nicht zur Zeit) ===== */
+{title:'Trainingsraum',tag:'Training',sub:'Freiwillig: Aufgaben mit immer neuen Zahlen',badge:'🏋️ Trainiert',num:'🏋️',icon:'🏋️',hour:H1,short:'Training',training:1,steps:[
+ {type:'training',title:'Trainingsraum: Stumpf, Grenzen und Schacht',ziel:3,verfahren:TR_VERFAHREN}
 ]},
-/* ===== 8 Quiz ===== */
-{title:'Abschlussquiz',tag:'Quiz',sub:'Fachbegriffe im Kahoot-Stil',badge:'🎯 Begriffs-Profi',num:'🎯',hour:H2,steps:[]}
+/* ===== 6 Quiz ===== */
+{title:'Abschlussquiz',tag:'Quiz',sub:'Fachbegriffe im Kahoot-Stil',badge:'🎯 Begriffs-Profi',num:'🎯',hour:H1,steps:[]}
 ];
 const QUIZ=[
- {q:'Ein Pyramidenstumpf liegt zwischen zwei …',o:[{t:'gleich großen, parallelen Flächen'},{t:'parallelen, ähnlichen Flächen',ok:1},{t:'senkrecht stehenden Flächen'},{t:'beliebig geformten Flächen'}],why:'Unten und oben liegt je eine Fläche mit gleicher Form, parallel zueinander.'},
- {q:'Unter der Wurzel in der Formel steht …',o:[{t:'A₁ + A₂'},{t:'A₁ − A₂'},{t:'A₁ · A₂',ok:1},{t:'(A₁ + A₂) : 2'}],why:'Das Wurzelglied ist √(A₁ · A₂), beim Quadrat einfach a₁ · a₂.'},
- {q:'Ein senkrechter Durchbruch über die volle Höhe nimmt weg:',o:[{t:'A_D · h',ok:1},{t:'A_D · h : 3'},{t:'A_D + h'},{t:'A_D² · h'}],why:'Bei gleichem Querschnitt ist der Durchbruch ein Quader oder Zylinder: Querschnitt mal Höhe.'},
- {q:'Die Untergrenze für das Volumen eines Stumpfs ist …',o:[{t:'A₁ · h'},{t:'(A₁ + A₂) · h'},{t:'A₁ · A₂'},{t:'A₂ · h',ok:1}],why:'Der kleine Quader mit der oberen Fläche passt ganz in den Stumpf.'},
- {transfer:1,q:'Ein Futtertrog hat die Form eines Stumpfs. Mittelwert der Flächen mal Höhe ergibt 50 Liter. Was passt wirklich hinein?',o:[{t:'etwas weniger als 50 l',ok:1},{t:'genau 50 l, wie berechnet'},{t:'etwas mehr als 50 l'},{t:'doppelt so viel wie 50 l'}],why:'Wie beim Sockel: Die Abkürzung ist etwas zu groß.'},
- {transfer:1,q:'Eine Kerze in Quaderform bekommt ein gerades Loch für den Docht von oben bis unten. Wie viel Wachs fehlt?',o:[{t:'Lochfläche mal Kerzenhöhe',ok:1},{t:'Lochfläche mal Höhe durch 3'},{t:'Lochfläche plus Kerzenhöhe'},{t:'nur die Lochfläche'}],why:'Gleicher Querschnitt über die volle Höhe: Fläche mal Höhe.'}
+ {q:'Ein Pyramidenstumpf liegt zwischen zwei …',o:[{t:'parallelen, ähnlichen Flächen',ok:1},{t:'gleich großen, parallelen Flächen'},{t:'runden, schräg liegenden Flächen'},{t:'Flächen mit einer gemeinsamen Spitze'}],why:'Oben und unten liegt je eine Fläche gleicher Form, parallel und verschieden groß.'},
+ {q:'Was steht in der Formel für den Stumpf unter der Wurzel?',o:[{t:`das Produkt ${K('A_1\\cdot A_2')}`,ok:1},{t:`die Summe ${K('A_1+A_2')}`},{t:`der Mittelwert von ${K('A_1')} und ${K('A_2')}`},{t:`die Höhe ${K('h')} mal ${K('A_1')}`}],why:`${K('V_0=\\tfrac{h}{3}\\left(A_1+\\sqrt{A_1\\cdot A_2}+A_2\\right)')}`},
+ {q:'Mittelwert der beiden Flächen mal Höhe ist für einen Stumpf …',o:[{t:'etwas zu groß',ok:1},{t:'genau richtig'},{t:'etwas zu klein'},{t:'halb so groß'}],why:'In halber Höhe ist die Fläche kleiner als der Mittelwert. Die Abkürzung ergibt zu viel.'},
+ {q:`Ein Durchbruch darf als ${K('A_D\\cdot h')} abgezogen werden, wenn er …`,o:[{t:'gleich breit ganz durchgeht',ok:1},{t:'nach oben hin immer enger wird'},{t:'nur bis zur halben Höhe reicht'},{t:'schräg durch die ganze Box läuft'}],why:'Nur bei gleichem Querschnitt über die volle Höhe ist der Abzug genau.'},
+ {transfer:1,q:'Ein Lüftungsschacht 20 cm × 20 cm geht gerade durch einen 6 m hohen Turm. Wie viel Platz nimmt er ein?',o:[{t:'0,24 m³',ok:1},{t:'2,4 m³'},{t:'0,08 m³'},{t:'24 m³'}],why:`${K('0{,}2\\,\\text{m}\\cdot 0{,}2\\,\\text{m}\\cdot 6\\,\\text{m}=0{,}24\\,\\text{m}^3')}. Der Schacht ist ein Quader, kein Stumpf.`},
+ {transfer:1,q:'Ein Eimer ist unten 20 × 20 cm und oben 30 × 30 cm groß, 30 cm hoch. Das Volumen liegt zwischen …',o:[{t:'12 L und 27 L',ok:1},{t:'4 L und 9 L'},{t:'20 L und 30 L'},{t:'12 L und 19,5 L'}],why:`Schmaler Kasten: ${K('400\\cdot 30=12\\,000')} cm³, also 12 L. Breiter Kasten: ${K('900\\cdot 30=27\\,000')} cm³, also 27 L.`}
 ];
 /* ==== INHALT ENDE ==== */
 
-CONFIG.ueben=[{"level": 1, "aufgaben": "Aufgabe a–b", "text": "Sockel aus zwei Ansichten beschreiben, Volumen des Pyramidenstumpfs"}, {"level": 2, "aufgaben": "Aufgabe c", "text": "Probe mit Unter- und Obergrenze"}, {"level": 4, "aufgaben": "Aufgabe d–f", "text": "Durchbruch abziehen, Masse und Materialkosten"}, {"level": 6, "aufgaben": "Aufgabe g", "text": "KI-Rechnung prüfen (Mittelwert der Endflächen)"}];
+CONFIG.ueben=[{"level": 1, "aufgaben": "Aufgabe 1 a–c", "text": "Volumen der Popcornbox, Probe mit Grenzen, Liter"}, {"level": 2, "aufgaben": "Aufgabe 2 a–b", "text": "Sockel mit Durchbruch, Restvolumen und Masse"}, {"level": 4, "aufgaben": "Aufgabe 1 d", "text": "KI-Check: Chatbot-Antwort prüfen"}];
 CONFIG.coach={"etappe": 6, "n": 4, "url": "../lerncoach/index.html"};
+CONFIG.freigabe={"url": "../freigabe.json", "etappe": 6};
 CONFIG.ansicht="ruhig";
 CONFIG.codeHash="1141535e2aedaa71c97fb7c7dbcbba25deae87e3978a4fe51841eb5c4210a191";delete CONFIG.code;
 start();
